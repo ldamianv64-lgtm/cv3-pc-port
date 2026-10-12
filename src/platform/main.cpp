@@ -26,6 +26,10 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
+#ifndef CV3_VERSION
+#define CV3_VERSION "dev"   // a release's: tools/package_release.sh
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -726,7 +730,7 @@ bool Session::open_window() {
     if (opt_.widescreen) settings_.widescreen = true;
 
     int scale = settings_.window_scale;
-    window_ = SDL_CreateWindow("Castlevania III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    window_ = SDL_CreateWindow("Castlevania III - PC port " CV3_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                Ppu::kWidth * scale, Ppu::kHeight * scale, SDL_WINDOW_RESIZABLE);
     Uint32 flags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE | (settings_.vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
     renderer_ = SDL_CreateRenderer(window_, -1, flags);

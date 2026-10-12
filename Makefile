@@ -17,6 +17,8 @@ REFERENCE ?= $(if $(wildcard romap/manifest.txt),1,0)
 
 # third_party/dr_libs/dr_mp3.h: https://github.com/mackron/dr_libs (public domain).
 CXXFLAGS := -std=c++17 -O2 -g -Wall -Wextra -Isrc -I$(SDL_DIR)/include/SDL2 -isystem third_party/dr_libs -MMD -MP
+CXXFLAGS_EXTRA ?=
+CXXFLAGS += $(CXXFLAGS_EXTRA)
 # Static libstdc++: Git's older libstdc++-6.dll is often first on PATH.
 LDFLAGS  := -L$(SDL_DIR)/lib -static-libstdc++ -static-libgcc
 LDLIBS   := -lSDL2

@@ -9,6 +9,16 @@ the game's graphics, levels, music and text from your own ROM when it
 starts. You need a ROM of *Castlevania III - Dracula's Curse (USA)*
 that you made from a cartridge you own.
 
+## Playing
+
+1. Download the zip from [Releases](../../releases) and unzip it anywhere.
+2. Put your ROM in its `rom` folder (any file name).
+3. Run `cv3.exe`.
+
+Windows may warn about an unknown publisher, because the program isn't
+signed: choose "More info", then "Run anyway". The zip's `README.txt` has
+the controls and options.
+
 ## Building (Windows)
 
 You need:
@@ -20,6 +30,10 @@ You need:
 bash tools/get_deps.sh      # SDL2 and dr_mp3 into third_party/
 mingw32-make -j8            # builds build/cv3.exe (and copies SDL2.dll)
 ```
+
+`bash tools/package_release.sh 0.1.0` makes a release zip in `dist/`: a
+clean, stripped build with `SDL2.dll`, an empty `rom/` folder, the
+`release/` readmes and the notices.
 
 Other systems: the code is portable C++ on SDL2, but only the MinGW build
 has been tested. The Makefile is a small starting point for others.
