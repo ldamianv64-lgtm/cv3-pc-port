@@ -1,0 +1,25 @@
+# build output and downloaded dependencies
+build/
+third_party/
+__pycache__/
+*.o
+*.d
+*.exe
+*.dll
+cv3.ini
+cv3_save*.ini
+
+# never commit game data: ROMs, music, traces and dumps
+rom/*
+!rom/README.txt
+famicom-ost/
+*.nes
+*.fds
+*.chr
+*.mp3
+*.ogg
+*.wav
+*.flac
+*.fm2
+traces/
+gen/
