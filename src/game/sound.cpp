@@ -146,6 +146,7 @@ constexpr uint16_t kTblDmc = 0xA150;            // tbl_A150_dmc_setup
 constexpr uint8_t kRegOffset[7] = {0x00, 0x04, 0x08, 0x00, 0x04, 0x0C, 0x0C};
 
 constexpr uint8_t kExtraLifeJingle = 0x4B;     // keeps playing through stop()
+constexpr uint8_t kNoFamicomTwin = 0x0A;       // (Famicom sound option: the NES engine plays it)
 constexpr uint8_t kPauseJingle = 0x4D;          // the only sound while paused
 constexpr uint8_t kDeathMusic = 0x4E;
 
@@ -432,8 +433,14 @@ void Engine::update() {
     }
     // The Famicom soundtrack option: the music's channels stay out of the
     // mix (the pulses while no effect has them). The APU catches up at each
-    // register write, so this holds from the effects' first writes on.
-    m.apu.mute = !m.tweaks.famicom_music
+    // register write, so this holds from the effects' first writes on. The
+    // Famicom sound option: all of them (its own engine plays everything),
+    // but an effect the Famicom version doesn't have (platform/famicom_sound.cpp).
+    const uint8_t own = uint8_t((ram(kSoundId + 3) == kNoFamicomTwin ? Apu::kMutePulse1 : 0) |
+                                (ram(kSoundId + 4) == kNoFamicomTwin ? Apu::kMutePulse2 : 0) |
+                                (ram(kSoundId + 6) == kNoFamicomTwin ? Apu::kMuteNoise : 0));
+    m.apu.mute = m.tweaks.famicom_sound ? uint8_t(Apu::kMuteAll & ~own)
+                 : !m.tweaks.famicom_music
                      ? 0
                      : uint8_t(Apu::kMuteTriangle | (ram(kSoundId + 3) ? 0 : Apu::kMutePulse1) |
                                (ram(kSoundId + 4) ? 0 : Apu::kMutePulse2));
@@ -1423,23 +1430,34 @@ Go Engine::effect_note() {
 
 }  // namespace
 
+// (Machine::sound_listener hears each call: the Famicom sound option.)
 void play(Machine& m, uint8_t id) {
     Engine e(m);
     e.play(id);
     m.cpu.c = e.carry;
+    if (m.sound_listener) m.sound_listener->play(id);
 }
 
-void update(Machine& m) { Engine(m).update(); }
+void update(Machine& m) {
+    Engine(m).update();
+    if (m.sound_listener) m.sound_listener->update(m.ram[ram_pause_flag]);
+}
 
 void stop(Machine& m) {
     Engine e(m);
     e.stop();
+    if (m.sound_listener) m.sound_listener->stop();
 }
-void silence(Machine& m) { Engine(m).silence(); }
+
+void silence(Machine& m) {
+    Engine(m).silence();
+    if (m.sound_listener) m.sound_listener->silence();
+}
 
 void cut_after_first_part(Machine& m, uint8_t id) {
     m.short_effect = id;
     m.short_effect_parts = 0;
+    if (m.sound_listener) m.sound_listener->cut_after_first_part(id);
 }
 
 MusicState music_state(const Machine& m) {

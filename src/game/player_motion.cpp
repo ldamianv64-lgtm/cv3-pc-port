@@ -404,7 +404,7 @@ void air_move_y(Machine& m) {
     uint8_t y = m.ram[ram_plr_pos_Y_lo];
     m.ram[ram_0006_t013_pos_Y_lo] = y;
     gravity(m);
-    if (m.ram[ram_05C1_plr] != 0 && m.tweaks.stair_jumps && catch_stairs(m)) return;
+    if (m.tweaks.stair_jumps && catch_stairs(m)) return;   // (rising too)
     if (m.ram[ram_05C1_plr] != 0) {   // falling: landed on something?
         bool left = solid_at(m, 0xFB, 0x10);
         if (left || solid_at(m, 0x05, 0x10)) {

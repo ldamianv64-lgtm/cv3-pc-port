@@ -198,12 +198,16 @@ void upgrade_or_heart(Machine& m, uint8_t x, uint8_t power) {
 
 }  // namespace
 
-// sub_A278_replace_drop_based_on_player
+// sub_A278_replace_drop_based_on_player. The weapon's level is the
+// character's slot's (the original reads Trevor's at slot 0 and Alucard's
+// at 1, where they always are; with a random start either can be either,
+// and the pickup sets the slot's: an upgrade the drop never saw taken
+// came again and again).
 void drop_for_character(Machine& m) {
     uint8_t x = m.cpu.x;
     uint8_t who = ram(m, ram_plr_id);
-    if (who == con_player_Trevor) upgrade_or_heart(m, x, ram(m, ram_subweapon_power));
-    else if (who == con_player_Alucard) upgrade_or_heart(m, x, ram(m, ram_subweapon_power + 1));
+    uint8_t power = ram(m, uint16_t(ram_subweapon_power + ram(m, ram_player)));
+    if (who == con_player_Trevor || who == con_player_Alucard) upgrade_or_heart(m, x, power);
     else heart_or_multiplier(m, x);
 }
 

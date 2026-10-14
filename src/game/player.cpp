@@ -400,6 +400,10 @@ void run_state(Machine& m, const State (&states)[N]) {
 
 void player_frame(Machine& m) {
     using namespace player;
+    // (stair jumps) Out of the air again (not taking off, jumping or
+    // falling): Down catches stairs again, and a new jump is a new one.
+    if (state(m) != con_plr_state_jump && state(m) != con_plr_state_fall && state(m) != con_plr_state_06)
+        m.stairs_let_go = m.stairs_in_air = m.stairs_jumped_off = false;
     // Hurry-up beep under 20 seconds, the level timer once a second.
     if (m.ram[ram_blk_timer_x00] == 0 && m.ram[ram_blk_timer_0xx] < 0x20 && (m.ram[ram_frm_cnt] & 0x3F) == 0)
         play_sound(m, con_sfx_low_time);

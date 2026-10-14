@@ -2,8 +2,10 @@
 // the stairs and landing on them, as in later Castlevanias.
 //
 // On the stairs, A jumps (Left or Right: that way; Up or nothing: straight
-// up) and Down + A lets go (a fall). Falling through the air with Up held
-// onto a staircase stands on it.
+// up) and Down + A lets go (a fall). In the air with Up or Down held
+// (diagonals too), the feet passing a staircase's line, coming down onto it
+// or rising up through it, stand on it: the stairs are "sticky"; after
+// letting go with Down + A, Down catches again once it has been let go.
 //
 // The original only knows where stairs begin and end: each part of a level
 // has a list of the stairs' ends (sub_0x01F54F_prepare_stairs_data_pointers,
@@ -19,6 +21,7 @@
 // and an end without its other end runs on past the screen's edge.
 #include "game/player_internal.h"
 
+#include <cstdlib>
 #include <vector>
 
 #include "runtime/rom.h"
@@ -108,7 +111,9 @@ std::vector<Staircase> staircases(const Machine& m) {
 // On the stairs (idle or mid-step): A jumps off, Down + A lets go.
 bool jump_off_stairs(Machine& m) {
     if (!(m.ram[ram_btn_press] & con_btn_A)) return false;
+    m.stairs_jumped_off = true;
     if (m.ram[ram_btn_hold] & con_btn_Down) {
+        m.stairs_let_go = true;   // (not caught again at once by holding Down)
         clear_speed_y(m);
         if (m.ram[ram_plr_id] == 2)
             grant_start_falling(m);
@@ -123,12 +128,22 @@ bool jump_off_stairs(Machine& m) {
     return true;
 }
 
-// Falling (jump or fall state) with Up held, this frame's vertical speed
-// set: onto the step of a staircase the feet cross.
+// In the air (jump or fall state, rising or falling) with Up or Down held,
+// this frame's vertical speed set: onto the step of a staircase the feet
+// cross, either way (the one nearest where they were if more than one).
+// Where the feet were is measured against the stairs where they were (the
+// X the frame before): moving along a staircase isn't crossing it, so a
+// jump up the stairs' slope takes off.
 bool catch_stairs(Machine& m) {
-    if (!(m.ram[ram_btn_hold] & con_btn_Up)) return false;
     if (state(m) != con_plr_state_jump && state(m) != con_plr_state_fall) return false;
     const int px = player_x(m), y0 = player_y(m), y1 = y0 + int8_t(m.ram[ram_plr_spd_Y_lo]);
+    const int x0 = m.stairs_in_air ? m.stairs_air_x : px;
+    m.stairs_in_air = true;
+    m.stairs_air_x = px;
+    const uint8_t hold = m.ram[ram_btn_hold];
+    if (!(hold & con_btn_Down)) m.stairs_let_go = false;
+    const bool down_held = (hold & con_btn_Down) && !m.stairs_let_go;
+    if (!(hold & con_btn_Up) && !down_held) return false;
     const Staircase* best = nullptr;
     int best_k = 0, best_line = 0;
     std::vector<Staircase> all = staircases(m);
@@ -137,8 +152,13 @@ bool catch_stairs(Machine& m) {
         int k = along >= 0 ? (along + 4) / 8 : -((-along + 3) / 8);
         if (k < s.kmin || k > s.kmax) continue;
         int line = s.y - along;   // the stairs' height under the feet
-        if (y0 >= line || y1 < line) continue;   // not crossed this frame
-        if (best && line >= best_line) continue;
+        int line0 = s.y - (x0 - s.x) * s.way;   // ... and where they were
+        // Rising through from below: not in a jump off the stairs (taking off
+        // up a staircase's slope, the first frame moves across before it
+        // rises, leaving the feet a pixel under the stairs).
+        const bool down = y0 < line0 && y1 >= line, up = !m.stairs_jumped_off && y0 > line0 && y1 <= line;
+        if (!down && !up) continue;   // not crossed this frame
+        if (best && std::abs(line - y0) >= std::abs(best_line - y0)) continue;
         best = &s;
         best_k = k;
         best_line = line;

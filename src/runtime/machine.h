@@ -221,6 +221,14 @@ public:
     // A sound effect cut short after its first part (fast swaps' sound,
     // game/sound.cpp): its id (0: none) and the parts begun so far.
     uint8_t short_effect = 0, short_effect_parts = 0;
+    // (stair jumps, game/stair_jumps.cpp) let go of the stairs with Down + A:
+    // Down doesn't catch stairs again until it is let go.
+    bool stairs_let_go = false;
+    // (stair jumps) In the air: the feet's world X the frame before (the
+    // stairs' height there is where the feet were measured against).
+    bool stairs_in_air = false;
+    int stairs_air_x = 0;
+    bool stairs_jumped_off = false;   // this jump began on the stairs
     uint8_t obj_spawned_id[0x1C] = {};   // (the enemy randomizer) what the spawner made there
     // (the ally randomizer, game/partner_scene.cpp) by character (0 Trevor,
     // 1 Sypha, 2 Grant, 3 Alucard): who joins where that one would.
@@ -249,7 +257,22 @@ public:
         bool random_start = false;         //   a new game starts as a random character (Trevor the other)
         bool random_allies = false;        //   other partners join where each would (game/partner_scene.cpp)
         bool famicom_music = false;        // the music channels silent: platform/music.h plays the soundtrack
+        bool famicom_sound = false;        // all channels silent: sound_listener plays everything
     } tweaks;
+
+    // (enhancement) Hears every call the game makes into its sound engine
+    // (game/sound.h), so another engine can play them: the Famicom
+    // version's, from its ROM (platform/famicom_sound.h). Not state: set
+    // only on the real frames (run-ahead's run without it).
+    struct SoundListener {
+        virtual ~SoundListener() = default;
+        virtual void play(uint8_t id) = 0;
+        virtual void update(uint8_t pause_flag) = 0;   // ram_pause_flag
+        virtual void stop() = 0;
+        virtual void silence() = 0;
+        virtual void cut_after_first_part(uint8_t id) = 0;
+    };
+    SoundListener* sound_listener = nullptr;
 
     // RAM addresses ever changed by a scanline IRQ handler. On hardware the
     // IRQs interleave with the game logic, so these hold timing-dependent

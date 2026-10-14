@@ -1,16 +1,19 @@
-Famicom music (optional)
-========================
+Famicom music from MP3 files (optional)
+=======================================
 
-The Famicom version, Akumajou Densetsu, has a different soundtrack with an
-extra sound chip. To hear it in place of the NES music:
+The easiest way to hear the Famicom version's sound: put your ROM of
+Akumajou Densetsu (Japan) in the "rom" folder and set MUSIC to FAMICOM.
+The game then plays that version's music and sound effects itself.
 
-1. Put MP3 files of that soundtrack in this folder. They are not
-   included. Each file name must start with its track number on the
-   soundtrack album, two digits and a dash, for example:
+Without that ROM, MUSIC: FAMICOM can play MP3 files of the Famicom
+soundtrack instead, in place of the NES music:
+
+1. Put the MP3 files in this folder. They are not included. Each file
+   name must start with its track number on the soundtrack album, two
+   digits and a dash, for example:
        03-Beginning (Block-1).mp3
    Only the number matters.
-2. Turn on the music option in the menu (OPTIONS).
+2. Set MUSIC to FAMICOM in the menu (OPTIONS).
 
-The game finds each song's loop point by itself. With no files here, the
-option has no effect and the NES music plays. A song whose file is
+The game finds each song's loop point by itself. A song whose file is
 missing is silent.

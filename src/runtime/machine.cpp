@@ -37,6 +37,10 @@ void Machine::copy_state_from(const Machine& o) {
     boss_entrance = o.boss_entrance;
     short_effect = o.short_effect;
     short_effect_parts = o.short_effect_parts;
+    stairs_let_go = o.stairs_let_go;
+    stairs_in_air = o.stairs_in_air;
+    stairs_air_x = o.stairs_air_x;
+    stairs_jumped_off = o.stairs_jumped_off;
     std::memcpy(obj_spawned_id, o.obj_spawned_id, sizeof(obj_spawned_id));
     std::memcpy(ally_at, o.ally_at, sizeof(ally_at));
     std::memcpy(obj_art, o.obj_art, sizeof(obj_art));

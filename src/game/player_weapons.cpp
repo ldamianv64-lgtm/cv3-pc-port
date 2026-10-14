@@ -205,8 +205,8 @@ bool whip_animation(Machine& m, uint8_t owner, uint8_t slot) {
         } else if (id == 2) {
             weapon = 4;
             flags = con_obj_flag_not_visible;
-        } else {
-            weapon = m.ram[ram_subweapon_power];
+        } else {   // (Trevor's level in his slot: 0 in the original, 1 when he joins as the ally)
+            weapon = m.ram[ram_subweapon_power + (slot == kWeapon ? m.ram[ram_player] : 0)];
         }
         m.ram[ram_obj_flags + kWeapon] = flags;   // (slot 13's, whichever slot swings)
         m.ram[ram_obj_id + slot] = weapon;

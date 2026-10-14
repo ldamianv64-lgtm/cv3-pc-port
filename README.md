@@ -72,7 +72,7 @@ off by default.
 - **Gameplay tweaks:**
   - fast doors;
   - air control;
-  - stair jumps (jump off the stairs, drop with Down+A, catch them with Up);
+  - stair jumps (jump off the stairs, drop with Down+A, hold Up or Down in the air to stick to them, rising or falling);
   - fast character swap;
   - modern difficulty (unlimited lives, restart at the checkpoint).
 - **Randomizer** (on the NEW GAME page):
@@ -80,14 +80,18 @@ off by default.
   - **Bosses:** the partners' fights; Dracula stays.
   - **Starting character:** any of the four.
   - **Allies:** shuffled, and Trevor himself can join as an ally.
-- **Famicom music:** the soundtrack of *Akumajou Densetsu*, the Famicom
-  version, which has an extra sound chip. It plays in place of the NES
-  music, from MP3 files you supply. Put them in a `famicom-ost/` folder
-  next to the executable, named by the soundtrack album's track numbers,
-  for example `03-Beginning (Block-1).mp3`. Only the `NN-` prefix matters;
-  `kTracks` in `src/platform/music.cpp` lists which number plays where.
-  The port finds each song's loop point by itself. No music files are
-  included or provided.
+- **Famicom sound:** the music and sound effects of *Akumajou Densetsu*,
+  the Japanese Famicom version, whose cartridge has an extra sound chip
+  (Konami's VRC6). Put your own ROM of *Akumajou Densetsu (Japan)* in
+  `rom/` as well, and set MUSIC to FAMICOM. The port runs that version's
+  own sound engine, VRC6 included, from your ROM, so nothing of it is
+  included here (`src/platform/famicom_sound.h`).
+  Without that ROM, the FAMICOM setting plays MP3 files of the soundtrack
+  that you supply instead. Put them in a `famicom-ost/` folder next to the
+  executable, named by the soundtrack album's track numbers, for example
+  `03-Beginning (Block-1).mp3`. Only the `NN-` prefix matters; `kTracks` in
+  `src/platform/music.cpp` lists which number plays where. The port finds
+  each song's loop point by itself.
 
 Every option also has a command-line switch, and there are test and
 debugging tools besides. They are all in `parse_args` in
@@ -133,5 +137,5 @@ This is a non-commercial fan project. It is not affiliated with, endorsed
 by or sponsored by Konami. *Castlevania*, *Dracula's Curse* and
 *Akumajou Densetsu* are trademarks of Konami Digital Entertainment. The
 game's code, graphics, music and text belong to Konami and are not part
-of this repository. Do not open issues or pull requests that contain ROMs,
+of this repository: everything is read from ROMs the player supplies. Do not open issues or pull requests that contain ROMs,
 ROM data or music files, and do not ask for them.

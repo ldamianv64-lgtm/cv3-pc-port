@@ -70,6 +70,10 @@ void Apu::reset() {
     noise_.period = kNoisePeriods[0];
     dmc_ = Dmc();
     dmc_.timer = kDmcRates[0];
+    vrc6_pulse_[0] = Vrc6Pulse();
+    vrc6_pulse_[1] = Vrc6Pulse();
+    saw_ = Vrc6Saw();
+    vrc6_control_ = 0;
     five_step_ = false;
     frame_cycle_ = 0;
     odd_cycle_ = false;
@@ -222,10 +226,80 @@ float Apu::mix() const {
     float p = float(((mute & kMutePulse1) ? 0 : pulse_[0].output()) + ((mute & kMutePulse2) ? 0 : pulse_[1].output()));
     float pulse_out = p ? 95.88f / (8128.0f / p + 100.0f) : 0.0f;
     uint8_t t = (mute & kMuteTriangle) ? 0 : kTriangleTable[tri_.seq];
-    uint8_t n = (noise_.enabled && noise_.length && !(noise_.lfsr & 1)) ? noise_.env.volume() : 0;
-    float tnd = t / 8227.0f + n / 12241.0f + dmc_.level / 22638.0f;
+    uint8_t n = (mute & kMuteNoise) || !(noise_.enabled && noise_.length && !(noise_.lfsr & 1)) ? 0 : noise_.env.volume();
+    uint8_t d = (mute & kMuteDmc) ? 0 : dmc_.level;
+    float tnd = t / 8227.0f + n / 12241.0f + d / 22638.0f;
     float tnd_out = tnd ? 159.79f / (1.0f / tnd + 100.0f) : 0.0f;
-    return pulse_out + tnd_out;
+    if (!vrc6) return pulse_out + tnd_out;
+    // The VRC6's 6-bit output (0-61), linear; a pulse at full volume about
+    // as loud as one of the 2A03's.
+    float v = float(vrc6_pulse_[0].output() + vrc6_pulse_[1].output() + saw_.output());
+    return pulse_out + tnd_out + v * 0.0095f;
+}
+
+void Apu::write_vrc6(uint16_t addr, uint8_t val) {
+    if (addr == 0x9003) {
+        vrc6_control_ = val;
+        return;
+    }
+    const int reg = addr & 3;
+    if (addr >= 0xB000) {
+        switch (reg) {
+        case 0: saw_.rate = val & 0x3F; break;
+        case 1: saw_.period = uint16_t((saw_.period & 0xF00) | val); break;
+        case 2:
+            saw_.period = uint16_t((saw_.period & 0xFF) | (val & 0x0F) << 8);
+            saw_.enabled = val & 0x80;
+            if (!saw_.enabled) saw_.step = saw_.accumulator = 0;
+            break;
+        }
+        return;
+    }
+    Vrc6Pulse& p = vrc6_pulse_[addr >= 0xA000 ? 1 : 0];
+    switch (reg) {
+    case 0:
+        p.mode = val & 0x80;
+        p.duty = (val >> 4) & 7;
+        p.volume = val & 0x0F;
+        break;
+    case 1: p.period = uint16_t((p.period & 0xF00) | val); break;
+    case 2:
+        p.period = uint16_t((p.period & 0xFF) | (val & 0x0F) << 8);
+        p.enabled = val & 0x80;
+        if (!p.enabled) p.step = 15;   // disabling resets the duty cycle
+        break;
+    }
+}
+
+// One CPU cycle of the VRC6: each channel's 12-bit divider (shifted right
+// 4 or 8 bits by $9003's speed-up flags) steps the pulse's 16-step duty
+// cycle, or the sawtooth: every second step adds the rate to the
+// accumulator, and the 14th clears it.
+void Apu::step_vrc6() {
+    if (vrc6_control_ & 1) return;   // halted
+    const int shift = (vrc6_control_ & 4) ? 8 : (vrc6_control_ & 2) ? 4 : 0;
+    for (Vrc6Pulse& p : vrc6_pulse_) {
+        if (!p.enabled) continue;
+        if (p.timer == 0) {
+            p.timer = uint16_t(p.period >> shift);
+            p.step = (p.step - 1) & 15;
+        } else {
+            p.timer--;
+        }
+    }
+    if (saw_.enabled) {
+        if (saw_.timer == 0) {
+            saw_.timer = uint16_t(saw_.period >> shift);
+            if (++saw_.step == 14) {
+                saw_.step = 0;
+                saw_.accumulator = 0;
+            } else if (!(saw_.step & 1)) {
+                saw_.accumulator = uint8_t(saw_.accumulator + saw_.rate);
+            }
+        } else {
+            saw_.timer--;
+        }
+    }
 }
 
 void Apu::advance_to(uint64_t cycle, std::vector<int16_t>& out) {
@@ -280,6 +354,7 @@ void Apu::advance_to(uint64_t cycle, std::vector<int16_t>& out) {
         }
 
         step_dmc();
+        if (vrc6) step_vrc6();
 
         sample_sum_ += mix();
         sample_count_++;

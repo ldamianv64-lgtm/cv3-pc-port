@@ -475,13 +475,25 @@ bool room_effect(Machine& m) {
 
 // sub_0x0016E0: C set while the character climbs stairs (states $0E-$15)
 // above line $70 with the camera at the effect's spot (tbl_96FA).
+// (enhancement) With stair jumps the character can land on those stairs
+// past the spot (it is at their first steps: Sunken City's exit up to its
+// last room), and climbing on would never come to it: on the stairs up to
+// 96 pixels past it, the way they rise (ram_05EF_plr: 1 up to the left),
+// counts too, standing or climbing on them. (Else the character climbs
+// off the screen's top: a fall, and the room starts again.)
 bool on_effect_stairs(Machine& m) {
     uint8_t state = ram(m, ram_plr_state);
     if (state < 0x0E || state >= 0x16) return false;
     if (ram(m, ram_plr_pos_Y_lo) >= 0x70) return false;
     uint8_t y = uint8_t((ram(m, ram_007D) & 0x0F) << 1);
-    return m.read(uint16_t(lbl::tbl_96FA + y)) == ram(m, ram_cam_pos_hi) &&
-           m.read(uint16_t(lbl::tbl_96FA + y + 1)) == ram(m, ram_cam_pos_lo);
+    const uint8_t hi = m.read(uint16_t(lbl::tbl_96FA + y)), lo = m.read(uint16_t(lbl::tbl_96FA + y + 1));
+    if (hi == ram(m, ram_cam_pos_hi) && lo == ram(m, ram_cam_pos_lo)) return true;
+    if (!m.tweaks.stair_jumps || (ram(m, ram_blk_scroll_type) & 0x80)) return false;   // (horizontal rooms)
+    if (state < con_plr_state_idle_on_stairs) return false;   // (on them: not walking to their foot)
+    const int spot = hi << 8 | lo, cam = ram(m, ram_cam_pos_hi) << 8 | ram(m, ram_cam_pos_lo);
+    if (spot == 0) return false;   // (at the room's left end the camera stays there: never past it)
+    const int past = ram(m, ram_05EF_plr) != 0 ? spot - cam : cam - spot;
+    return past > 0 && past <= 0x60;
 }
 
 // sub_0x0017F1: the effect's IRQ handler (24 for effect $31, else 13) at

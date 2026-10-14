@@ -216,7 +216,7 @@ void grant_air(Machine& m) {
     uint8_t y = m.ram[ram_plr_pos_Y_lo];
     m.ram[ram_0006_t012_pos_Y_lo] = y;
     grant_gravity(m);
-    if (m.ram[ram_05C1_plr] != 0 && m.tweaks.stair_jumps && catch_stairs(m)) return;
+    if (m.tweaks.stair_jumps && catch_stairs(m)) return;   // (rising too)
     if (m.ram[ram_05C1_plr] != 0) {   // falling: landed?
         bool landed = true;
         if (solid_at(m, 0xFB, 0x0C) || solid_at(m, 0x05, 0x0C)) {

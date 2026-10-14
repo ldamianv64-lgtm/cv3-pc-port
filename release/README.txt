@@ -46,7 +46,10 @@ in the original game is off until you turn it on:
 - fast doors, air control, stair jumps, fast character swap
 - modern difficulty: unlimited lives, restart at the checkpoint
 - randomizer: enemies, bosses, starting character, allies
-- Famicom music (see famicom-ost\README.txt)
+- Famicom sound: the music and effects of the Japanese Famicom version,
+  with its extra sound chip. Also put your ROM of Akumajou Densetsu
+  (Japan) in the "rom" folder, then set MUSIC to FAMICOM. (Without
+  it, MP3s of the soundtrack can be used: see famicom-ost\README.txt.)
 
 
 ABOUT

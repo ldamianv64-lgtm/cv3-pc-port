@@ -47,8 +47,10 @@
 
 #include "game/randomizer.h"
 #include "game/saves.h"
+#include "game/sound.h"
 #include "game/spawn_log.h"
 #include "game/widescreen.h"
+#include "platform/famicom_sound.h"
 #include "platform/inbetween.h"
 #include "platform/menu.h"
 #include "platform/music.h"
@@ -117,6 +119,8 @@ struct Options {
     bool fast_swap = false;           // --fast-swap (also a setting)
     bool modern_difficulty = false;   // --modern (also a setting)
     std::string music_dir;            // --music-dir: the soundtrack's files
+    std::string famicom_rom;          // --famicom-rom: Akumajou Densetsu's ROM (else found in rom/)
+    std::string famicom_ids;          // --famicom-ids FILE: each sound's register writes in both engines, then quit
     bool music_loops = false;         // --music-loops: print where each track loops, then quit
     bool widescreen = false;          // --widescreen (also a setting): plays on the wider screen
     long widescreen_from = -1;        // --widescreen-from FRAME: (for tests) that from a frame on
@@ -134,6 +138,8 @@ struct Options {
     long kill_boss = -1;              // --kill-boss FRAME: (tests) the randomized bosses' health 0 then; prints what follows
     uint32_t random_seed = 0;         // --random-seed N (0: from the clock)
     long random_from = -1;            // --random-from FRAME: (for tests) the randomizer from a frame on
+    long check_until = -1;            // --check-until FRAME: (tests) a trace's hardware check stops there
+    long options_from = -1;           // --options-from FRAME: (tests) the gameplay options from a frame on
     std::vector<RamDump> dumps;
     // --cpu-trace
     uint16_t trace_from = 0, trace_to = 0;
@@ -251,6 +257,10 @@ Options parse_args(int argc, char** argv) {
             o.famicom_music = true;
         } else if (a == "--music-dir") {
             o.music_dir = next();
+        } else if (a == "--famicom-rom") {
+            o.famicom_rom = next();
+        } else if (a == "--famicom-ids") {
+            o.famicom_ids = next();
         } else if (a == "--music-loops") {
             o.music_loops = true;
         } else if (a == "--widescreen") {
@@ -280,6 +290,10 @@ Options parse_args(int argc, char** argv) {
             o.kill_boss = std::stol(next());
         } else if (a == "--random-from") {
             o.random_from = std::stol(next());
+        } else if (a == "--check-until") {
+            o.check_until = std::stol(next());
+        } else if (a == "--options-from") {
+            o.options_from = std::stol(next());
         } else if (a == "--random-seed") {
             o.random_seed = uint32_t(std::stoul(next()));
         } else if (a == "--spawn-log") {
@@ -450,6 +464,7 @@ public:
     void write_slot(int i);
     std::vector<Menu::Slot> slot_rows() const;
     void saves_frame();
+    void skip_to_saved_game();
     void use_slot(int save_to, int load_from) {
         active_slot_ = save_to;
         load_pending_ = load_from;
@@ -529,6 +544,16 @@ public:
                         smooth_mismatches_);
     }
     bool failed() const { return failed_; }
+    long frame_number() const { return frame_; }
+    // The command line's gameplay options (--options-from: from a frame on).
+    void gameplay_options() {
+        if (opt_.fast_doors) m.tweaks.fast_doors = true;
+        if (opt_.air_control) m.tweaks.air_control = true;
+        if (opt_.stair_jumps) m.tweaks.stair_jumps = true;
+        if (opt_.fast_swap) m.tweaks.fast_swap = true;
+        if (opt_.modern_difficulty) m.tweaks.modern_difficulty = true;
+    }
+    long check_until() const { return opt_.check_until; }
     void fail() { failed_ = true; }
     const std::vector<int16_t>& wav() const { return wav_; }
 
@@ -634,16 +659,47 @@ private:
     FILE* kinds_log_ = opt_.kinds_log.empty() ? nullptr : std::fopen(opt_.kinds_log.c_str(), "w");
 public:
     FamicomMusic music_{rom_};
-    // The soundtrack's files: --music-dir, else "famicom-ost" next to the
-    // exe, else the source tree's src/famicom-ost.
+    FamicomSound famicom_;
+    // The Famicom sound: Akumajou Densetsu's ROM (--famicom-rom, else any
+    // file in the rom folders that is it; for developing, a .nes file in the
+    // disassembly's folder). Else the soundtrack's files: --music-dir, else
+    // "famicom-ost" next to the exe, else the source tree's src/famicom-ost.
     void find_music() {
         std::string base;
         if (char* b = SDL_GetBasePath()) {
             base = b;
             SDL_free(b);
         }
+        if (!opt_.famicom_rom.empty()) {
+            if (std::string err = famicom_.load(opt_.famicom_rom); !err.empty())
+                std::fprintf(stderr, "cv3: %s\n", err.c_str());
+        }
+        for (const char* folder : {"rom", "../rom", "../.."}) {
+            if (famicom_.loaded()) break;
+            const bool dev = std::string(folder) == "../..";   // (only .nes files there)
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(base + folder, ec)) {
+                if (!entry.is_regular_file(ec) || entry.file_size(ec) > (1 << 20)) continue;
+                if (dev && entry.path().extension() != ".nes") continue;
+                if (famicom_.load(entry.path().string()).empty()) break;
+            }
+        }
         if (!opt_.music_dir.empty()) music_.open(opt_.music_dir);
         else if (!music_.open(base + "famicom-ost")) music_.open(base + "../src/famicom-ost");
+    }
+    // The music setting's FAMICOM: the Famicom engine plays all the sound
+    // when its ROM is there (starting with the music already playing), else
+    // the soundtrack's files play the music.
+    void set_famicom(bool on) {
+        const bool sound = on && famicom_.loaded();
+        if (sound && !m.tweaks.famicom_sound) {
+            famicom_.reset();
+            if (uint8_t id = game::sound::music_state(m).id) famicom_.play(id);
+        }
+        m.tweaks.famicom_sound = sound;
+        m.sound_listener = sound ? &famicom_ : nullptr;
+        m.tweaks.famicom_music = on && !sound && music_.available();
+        if (!m.tweaks.famicom_music) music_.stop();
     }
 private:
     game::WideMargins::Layers wide_layers_;
@@ -769,8 +825,7 @@ void Session::apply_settings(bool save) {
     m.tweaks.stair_jumps = settings_.stair_jumps;
     m.tweaks.fast_swap = settings_.fast_swap;
     m.tweaks.modern_difficulty = settings_.modern_difficulty;
-    m.tweaks.famicom_music = settings_.famicom_music && music_.available();
-    if (!m.tweaks.famicom_music) music_.stop();
+    set_famicom(settings_.famicom_music);
     m.tweaks.wide_margin = settings_.widescreen ? wide_margin(settings_.aspect) : 0;
     run_ahead_ = opt_.lockstep ? 0 : settings_.run_ahead;
     smooth_ = settings_.smooth_motion;
@@ -927,6 +982,31 @@ void Session::saves_frame() {
     menu_.set_slots(slot_rows());
 }
 
+// Loading a saved game: the frames until it is being played (the title
+// screen it starts from, the black screen and the stage's loading) run at
+// once, unseen and unheard, with no buttons held. The Famicom engine hears
+// none of them: it starts again with the music the stage started.
+void Session::skip_to_saved_game() {
+    Machine::SoundListener* listener = m.sound_listener;
+    m.sound_listener = nullptr;
+    const uint8_t pads[2] = {m.input.buttons[0], m.input.buttons[1]};
+    m.input.buttons[0] = m.input.buttons[1] = 0;
+    std::vector<int16_t> unheard;
+    for (int i = 0; i < 1200 && (load_pending_ >= 0 || !game::saves::playing(m)); i++) {
+        unheard.clear();
+        run_frame(m, *runner_, unheard, FrameOptions{});
+        frame_++;
+        saves_frame();
+    }
+    m.input.buttons[0] = pads[0];
+    m.input.buttons[1] = pads[1];
+    m.sound_listener = listener;
+    if (listener) {
+        famicom_.reset();
+        if (uint8_t id = game::sound::music_state(m).id) famicom_.play(id);
+    }
+}
+
 void Session::menu_key(Menu::Key k) {
     Menu::Action a = menu_.press(k);
     if (a == Menu::Action::NewGame) {
@@ -1050,7 +1130,9 @@ bool Session::frame(const FrameOptions& fo) {
     if (window_) poll_input();
     if (quit_) return false;
 
+    if (load_pending_ >= 0 && !ref_) skip_to_saved_game();
     audio_.clear();
+    const uint64_t apu_start = m.apu.cycle();
     FrameStats stats;
     if (!ref_) {
         if (kt_) {
@@ -1129,8 +1211,10 @@ bool Session::frame(const FrameOptions& fo) {
     game::spawn_log::frame = frame_;
     if (frame_ == opt_.widescreen_from) m.tweaks.wide_margin = wide_margin(Settings::Aspect::Square);
     if (frame_ == opt_.random_from) start_randomizer(true);
+    if (frame_ == opt_.options_from) gameplay_options();
     saves_frame();
     if (m.tweaks.famicom_music) music_.frame(m, audio_, kAudioRate);   // (on the real frames' sound)
+    if (m.tweaks.famicom_sound) famicom_.frame(m.apu.cycle() - apu_start, audio_);
     if (kinds_log_) game::randomizer::log_kinds(m, kinds_log_, frame_);
     if (player_log_) {
         // frame, character (ram_plr_id), state, X, Y (screen), camera, held and pressed buttons,
@@ -1148,10 +1232,13 @@ bool Session::frame(const FrameOptions& fo) {
     const bool ahead = run_ahead_ > 0 && !ref_ && (window_ || opt_.run_ahead_check);
     if (ahead) {
         saved_->copy_state_from(m);
+        Machine::SoundListener* listener = m.sound_listener;   // (hears the real frames only)
+        m.sound_listener = nullptr;
         for (int i = 0; i < run_ahead_; i++) {
             ahead_audio_.clear();
             run_frame(m, *runner_, ahead_audio_, FrameOptions{});
         }
+        m.sound_listener = listener;
         if (opt_.run_ahead_check) {
             predicted_.assign(m.ppu.frame, m.ppu.frame + sizeof(m.ppu.frame));
             predicted_input_[0] = m.input.buttons[0];
@@ -1683,7 +1770,8 @@ bool replay_trace(Session& s, const Trace& trace) {
         FrameOptions fo;
         fo.before_nmi = [&](Machine& mm) { mm.ram[kRamRandom] = r.random; };
         // (--widescreen-from, --random-from: the game plays differently from then on.)
-        bool own_game = s.m.tweaks.wide_margin != 0 || s.m.tweaks.random_enemies || s.m.tweaks.random_bosses;
+        bool own_game = s.m.tweaks.wide_margin != 0 || s.m.tweaks.random_enemies || s.m.tweaks.random_bosses ||
+                        (s.check_until() >= 0 && s.frame_number() >= s.check_until());
         auto snap = own_game ? trace.snapshots.end() : trace.snapshots.find(game_frame);
         bool mismatch = false, resync = false;
         if (snap != trace.snapshots.end()) {
@@ -1771,17 +1859,13 @@ int main(int argc, char** argv) {
         s.music_.print_loops();
         return 0;
     }
+    if (!opt.famicom_ids.empty()) return write_famicom_ids(rom, s.famicom_, opt.famicom_ids) ? 0 : 1;
     if (!opt.headless && !s.open_window()) return 1;
     if (opt.unlimited_sprites) s.m.ppu.unlimited_sprites = true;
     if (opt.no_flicker) s.m.tweaks.fixed_sprite_order = true;
-    if (opt.fast_doors) s.m.tweaks.fast_doors = true;
-    if (opt.air_control) s.m.tweaks.air_control = true;
-    if (opt.stair_jumps) s.m.tweaks.stair_jumps = true;
+    if (opt.options_from < 0) s.gameplay_options();   // (else from that frame)
     s.m.tweaks.force_enemy = opt.force_enemy;
-
-    if (opt.fast_swap) s.m.tweaks.fast_swap = true;
-    if (opt.modern_difficulty) s.m.tweaks.modern_difficulty = true;
-    if (opt.famicom_music) s.m.tweaks.famicom_music = s.music_.available();
+    if (opt.famicom_music) s.set_famicom(true);
     if ((opt.random_enemies || opt.random_bosses || opt.random_start || opt.random_allies || !opt.allies.empty()) &&
         opt.random_from < 0)
         s.start_randomizer();   // (else from that frame)

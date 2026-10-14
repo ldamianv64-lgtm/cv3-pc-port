@@ -31,15 +31,28 @@ public:
         hp_prev_in_ = o.hp_prev_in_;
         hp_prev_out_ = o.hp_prev_out_;
         mute = o.mute;
+        vrc6 = o.vrc6;
+        vrc6_pulse_[0] = o.vrc6_pulse_[0];
+        vrc6_pulse_[1] = o.vrc6_pulse_[1];
+        saw_ = o.saw_;
+        vrc6_control_ = o.vrc6_control_;
     }
 
     // Channels left out of the mix (they run on): the Famicom soundtrack
-    // option silences the music's (game/sound.cpp).
+    // options silence the music's or all (game/sound.cpp).
     static constexpr uint8_t kMutePulse1 = 0x01, kMutePulse2 = 0x02, kMuteTriangle = 0x04;
+    static constexpr uint8_t kMuteNoise = 0x08, kMuteDmc = 0x10, kMuteAll = 0x1F;
     uint8_t mute = 0;
 
     void write(uint16_t addr, uint8_t val);   // $4000-$4013, $4015, $4017
     uint8_t read_status();                    // $4015
+
+    // Konami's VRC6 sound, on Akumajou Densetsu's cartridge (the Famicom
+    // version; platform/famicom_sound.h): two pulses with 8 duty cycles
+    // ($9000-$9002, $A000-$A002) and a sawtooth ($B000-$B002), mixed in
+    // when `vrc6` is on. $9003 halts them or speeds them up.
+    bool vrc6 = false;
+    void write_vrc6(uint16_t addr, uint8_t val);
 
     // Runs the APU up to CPU cycle `cycle`, appending mono samples.
     void advance_to(uint64_t cycle, std::vector<int16_t>& out);
@@ -83,8 +96,24 @@ private:
         uint16_t timer = 0;
     };
 
+    struct Vrc6Pulse {
+        bool mode = false, enabled = false;   // mode: the volume all the time (no duty cycle)
+        uint8_t duty = 0, volume = 0, step = 15;
+        uint16_t period = 0, timer = 0;
+        uint8_t output() const { return enabled && (mode || step <= duty) ? volume : 0; }
+    };
+    struct Vrc6Saw {
+        bool enabled = false;
+        uint8_t rate = 0, step = 0, accumulator = 0;
+        uint16_t period = 0, timer = 0;
+        uint8_t output() const { return enabled ? accumulator >> 3 : 0; }
+    };
+
     MemoryRead read_;
     Pulse pulse_[2];
+    Vrc6Pulse vrc6_pulse_[2];
+    Vrc6Saw saw_;
+    uint8_t vrc6_control_ = 0;
     Triangle tri_;
     Noise noise_;
     Dmc dmc_;
@@ -99,5 +128,6 @@ private:
     void quarter_frame();
     void half_frame();
     void step_dmc();
+    void step_vrc6();
     float mix() const;
 };
