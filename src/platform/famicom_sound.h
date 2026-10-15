@@ -45,6 +45,9 @@ public:
     void stop() override;
     void silence() override;
     void cut_after_first_part(uint8_t id) override;
+    // The game's two sample banks ($87, $9E) are the Famicom version's $07
+    // and $1E (the common drums are in both; the long samples only in $07).
+    void dpcm_bank(uint8_t bank) override;
 
     // Ends the frame: its sound (`cycles` CPU cycles long, as the game's
     // frame was) is added to `audio`, the frame's samples.
@@ -84,6 +87,7 @@ private:
 
     friend bool write_famicom_ids(const Rom& rom, FamicomSound& fs, const std::string& path);
     void catch_up() { apu_.advance_to(cpu.cycles, pending_); }
+    void set_gain(Apu::Channel c);
     // Runs the code at `addr` as a subroutine (until its RTS).
     void run(uint16_t addr);
     // Runs `addr` in the sound bank, as the game's sound calls do.

@@ -23,6 +23,7 @@ constexpr uint16_t kDmcRates[16] = {
     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
 };
 constexpr double kCpuClock = 1789773.0;
+constexpr float kLowPass = 0.06454f;   // 1 - exp(-2 pi 19000 / kCpuClock)
 
 }  // namespace
 
@@ -81,6 +82,7 @@ void Apu::reset() {
     sample_accum_ = sample_sum_ = 0;
     sample_count_ = 0;
     hp_prev_in_ = hp_prev_out_ = 0;
+    lp_ = 0;
 }
 
 void Apu::write(uint16_t addr, uint8_t val) {
@@ -223,17 +225,19 @@ void Apu::step_dmc() {
 }
 
 float Apu::mix() const {
-    float p = float(((mute & kMutePulse1) ? 0 : pulse_[0].output()) + ((mute & kMutePulse2) ? 0 : pulse_[1].output()));
-    float pulse_out = p ? 95.88f / (8128.0f / p + 100.0f) : 0.0f;
+    float p = ((mute & kMutePulse1) ? 0 : gain[kPulse1] * pulse_[0].output()) +
+              ((mute & kMutePulse2) ? 0 : gain[kPulse2] * pulse_[1].output());
+    float pulse_out = p > 0 ? 95.88f / (8128.0f / p + 100.0f) : 0.0f;
     uint8_t t = (mute & kMuteTriangle) ? 0 : kTriangleTable[tri_.seq];
     uint8_t n = (mute & kMuteNoise) || !(noise_.enabled && noise_.length && !(noise_.lfsr & 1)) ? 0 : noise_.env.volume();
     uint8_t d = (mute & kMuteDmc) ? 0 : dmc_.level;
-    float tnd = t / 8227.0f + n / 12241.0f + d / 22638.0f;
+    float tnd = gain[kTriangle] * t / 8227.0f + gain[kNoise] * n / 12241.0f + gain[kDmc] * d / 22638.0f;
     float tnd_out = tnd ? 159.79f / (1.0f / tnd + 100.0f) : 0.0f;
     if (!vrc6) return pulse_out + tnd_out;
     // The VRC6's 6-bit output (0-61), linear; a pulse at full volume about
     // as loud as one of the 2A03's.
-    float v = float(vrc6_pulse_[0].output() + vrc6_pulse_[1].output() + saw_.output());
+    float v = gain[kVrc6Pulse1] * vrc6_pulse_[0].output() + gain[kVrc6Pulse2] * vrc6_pulse_[1].output() +
+              gain[kSaw] * saw_.output();
     return pulse_out + tnd_out + v * 0.0095f;
 }
 
@@ -356,7 +360,13 @@ void Apu::advance_to(uint64_t cycle, std::vector<int16_t>& out) {
         step_dmc();
         if (vrc6) step_vrc6();
 
-        sample_sum_ += mix();
+        // The console's analog low-pass (one pole; about 14 kHz on hardware,
+        // 19 here: 14 sounded a little muffled next to recordings) on the
+        // mixer's output, at the CPU's rate, before the samples are taken:
+        // it softens the channels' edges as the hardware does (the VRC6's
+        // sawtooth most), and with them their aliasing at 48 kHz.
+        lp_ += kLowPass * (mix() - lp_);
+        sample_sum_ += lp_;
         sample_count_++;
         sample_accum_ += 1.0;
         if (sample_accum_ >= cycles_per_sample) {

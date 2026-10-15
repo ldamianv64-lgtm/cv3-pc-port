@@ -24,6 +24,11 @@ constexpr uint16_t kPauseFlag = 0x2D;       // ram_pause_flag ($2B on the NES)
 constexpr uint16_t kGameBank = 0x23;        // ram_prg_bank ($21 on the NES)
 constexpr uint16_t kSoundId = 0x109;        // the 9 channels' sound ids ($0107, 7 on the NES)
 constexpr int kChannels = 9;
+constexpr uint16_t kChannel = 0xEE;         // the channel being updated (ram_00EE_se_channel_index)
+// The Famicom version plays many effects on both pulses, louder than the
+// NES (the heart's: two pulses at 14, against one at 11; about twice as
+// loud): an effect's channels at this level (the music's unchanged).
+constexpr float kEffectGain = 0.6f;
 // A sound effect's channel starts a new part (a note length header): loc_8E58
 // on the NES, where cut_after_first_part ends it (loc_864E_FF, the end of a
 // stream).
@@ -70,6 +75,7 @@ void FamicomSound::reset() {
     bank_c000_ = 0x1E;   // what the game keeps there (the DPCM samples)
     apu_.reset();
     apu_.vrc6 = true;
+    for (float& g : apu_.gain) g = 1.0f;
     pending_.clear();
     frame_end_ = 0;
     short_id_ = 0;
@@ -140,6 +146,11 @@ void FamicomSound::silence() {
     write(0xA000, 0x00);
     write(0xB000, 0x00);
     write(0x4015, 0x0F);
+}
+
+void FamicomSound::dpcm_bank(uint8_t bank) {
+    // E2C0 / E2C4, the twins of the NES's sub_0x03E2E6 / sub_E2DA.
+    bank_c000_ = bank & 0x1F;
 }
 
 void FamicomSound::cut_after_first_part(uint8_t id) {
@@ -255,6 +266,15 @@ void FamicomSound::call_in_sound_bank(uint16_t addr) {
     run(addr);
 }
 
+// A write to a channel's registers: the channel's level by who writes them,
+// an effect (ids $01-$4F) or the music.
+void FamicomSound::set_gain(Apu::Channel c) {
+    const uint8_t writer = ram_[kChannel];
+    if (writer >= kChannels) return;
+    const uint8_t id = ram_[kSoundId + writer];
+    apu_.gain[c] = id != 0 && id < 0x50 ? kEffectGain : 1.0f;
+}
+
 uint8_t FamicomSound::read(uint16_t addr) {
     if (addr < 0x2000) return ram_[addr & 0x7FF];
     if (addr < 0x4000) return (addr & 7) == 2 ? 0x80 : 0;   // (PPU: in vblank)
@@ -276,6 +296,7 @@ void FamicomSound::write(uint16_t addr, uint8_t val) {
     }
     if (addr >= 0x4000 && addr <= 0x4017 && addr != 0x4014 && addr != 0x4016) {
         catch_up();
+        if (addr < 0x4014) set_gain(Apu::Channel((addr - 0x4000) >> 2));
         apu_.write(addr, val);
         if (write_log) write_log->push_back({cpu.cycles, addr, val});
         return;
@@ -293,6 +314,7 @@ void FamicomSound::write(uint16_t addr, uint8_t val) {
     case 0xA000: case 0xA001: case 0xA002:
     case 0xB000: case 0xB001: case 0xB002:
         catch_up();
+        if (reg != 0x9003) set_gain(Apu::Channel(Apu::kVrc6Pulse1 + ((reg >> 12) - 9)));
         apu_.write_vrc6(reg, val);
         if (write_log) write_log->push_back({cpu.cycles, reg, val});
         return;

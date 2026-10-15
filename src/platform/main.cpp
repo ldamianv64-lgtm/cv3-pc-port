@@ -694,6 +694,7 @@ public:
         const bool sound = on && famicom_.loaded();
         if (sound && !m.tweaks.famicom_sound) {
             famicom_.reset();
+            famicom_.dpcm_bank(m.mapper.prg_reg(3));   // ($5116: the samples mapped now)
             if (uint8_t id = game::sound::music_state(m).id) famicom_.play(id);
         }
         m.tweaks.famicom_sound = sound;
@@ -1003,6 +1004,7 @@ void Session::skip_to_saved_game() {
     m.sound_listener = listener;
     if (listener) {
         famicom_.reset();
+        famicom_.dpcm_bank(m.mapper.prg_reg(3));
         if (uint8_t id = game::sound::music_state(m).id) famicom_.play(id);
     }
 }

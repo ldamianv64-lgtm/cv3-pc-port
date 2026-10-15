@@ -271,6 +271,8 @@ public:
         virtual void stop() = 0;
         virtual void silence() = 0;
         virtual void cut_after_first_part(uint8_t id) = 0;
+        // The DPCM samples' bank the game maps at $C000 (map_dpcm_bank).
+        virtual void dpcm_bank(uint8_t bank) = 0;
     };
     SoundListener* sound_listener = nullptr;
 

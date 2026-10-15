@@ -60,6 +60,7 @@ static void map_bank_unrecorded(Machine& m, uint8_t bank) {
 // $C000-$DFFF holds either DPCM sample bank $87 or $9E.
 void map_dpcm_bank(Machine& m, uint8_t bank) {
     m.write(hw::kMmc5PrgC000, bank);
+    if (m.sound_listener) m.sound_listener->dpcm_bank(bank);   // (the Famicom sound's samples too)
     spend(m, 12);
 }
 

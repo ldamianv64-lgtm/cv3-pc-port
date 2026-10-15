@@ -30,7 +30,9 @@ public:
         sample_count_ = o.sample_count_;
         hp_prev_in_ = o.hp_prev_in_;
         hp_prev_out_ = o.hp_prev_out_;
+        lp_ = o.lp_;
         mute = o.mute;
+        for (int c = 0; c < kChannels; c++) gain[c] = o.gain[c];
         vrc6 = o.vrc6;
         vrc6_pulse_[0] = o.vrc6_pulse_[0];
         vrc6_pulse_[1] = o.vrc6_pulse_[1];
@@ -43,6 +45,10 @@ public:
     static constexpr uint8_t kMutePulse1 = 0x01, kMutePulse2 = 0x02, kMuteTriangle = 0x04;
     static constexpr uint8_t kMuteNoise = 0x08, kMuteDmc = 0x10, kMuteAll = 0x1F;
     uint8_t mute = 0;
+    // Each channel's level in the mix (1: as the hardware), for the Famicom
+    // sound option's effects (platform/famicom_sound.h).
+    enum Channel { kPulse1, kPulse2, kTriangle, kNoise, kDmc, kVrc6Pulse1, kVrc6Pulse2, kSaw, kChannels };
+    float gain[kChannels] = {1, 1, 1, 1, 1, 1, 1, 1};
 
     void write(uint16_t addr, uint8_t val);   // $4000-$4013, $4015, $4017
     uint8_t read_status();                    // $4015
@@ -124,6 +130,7 @@ private:
     double sample_accum_ = 0, sample_sum_ = 0;
     int sample_count_ = 0;
     double hp_prev_in_ = 0, hp_prev_out_ = 0;
+    float lp_ = 0;   // the console's ~14 kHz low-pass, run every CPU cycle
 
     void quarter_frame();
     void half_frame();
