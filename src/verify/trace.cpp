@@ -16,6 +16,7 @@ std::string Trace::load(const std::string& prefix) {
     snapshots.clear();
     std::string line;
     while (std::getline(txt, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // (written on Windows)
         if (line.empty()) continue;
         Record r;
         if (line == "reset") {

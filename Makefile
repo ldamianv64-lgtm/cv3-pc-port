@@ -1,4 +1,5 @@
-# Build with MinGW: mingw32-make -C port -j8
+# Windows (MinGW): mingw32-make -j8   (SDL2 from third_party/: tools/get_deps.sh)
+# Linux:           make -j8           (the system's SDL2: e.g. apt install libsdl2-dev)
 #
 # The game is the C++ in src/ and needs nothing else to build. To play it
 # needs your own Castlevania III (USA) ROM in rom/ (any name).
@@ -8,25 +9,39 @@
 # exact verification gate. The disassembly it comes from is made from romap/
 # (the map, without the game) and your ROM (tools/romap.py).
 CXX      := g++
-PYTHON   := python
-SDL_DIR  := third_party/SDL2-2.30.9/x86_64-w64-mingw32
 BUILD    := build
 .DEFAULT_GOAL := all
 
 REFERENCE ?= $(if $(wildcard romap/manifest.txt),1,0)
 
-# third_party/dr_libs/dr_mp3.h: https://github.com/mackron/dr_libs (public domain).
-CXXFLAGS := -std=c++17 -O2 -g -Wall -Wextra -Isrc -I$(SDL_DIR)/include/SDL2 -isystem third_party/dr_libs -MMD -MP
-CXXFLAGS_EXTRA ?=
-CXXFLAGS += $(CXXFLAGS_EXTRA)
+ifeq ($(OS),Windows_NT)
+PYTHON   := python
+SDL_DIR  := third_party/SDL2-2.30.9/x86_64-w64-mingw32
+EXE      := cv3.exe
+SDL_CFLAGS := -I$(SDL_DIR)/include/SDL2
 # Static libstdc++: Git's older libstdc++-6.dll is often first on PATH.
 LDFLAGS  := -L$(SDL_DIR)/lib -static-libstdc++ -static-libgcc
 LDLIBS   := -lSDL2
+EXTRAS   := $(BUILD)/SDL2.dll
+else
+PYTHON   := python3
+EXE      := cv3
+SDL_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null || sdl2-config --cflags)
+# (libstdc++ linked in: the binary runs on distributions with an older one)
+LDFLAGS  := -static-libstdc++ -static-libgcc
+LDLIBS   := $(shell pkg-config --libs sdl2 2>/dev/null || sdl2-config --libs) -lpthread
+EXTRAS   :=
+endif
+
+# third_party/dr_libs/dr_mp3.h: https://github.com/mackron/dr_libs (public domain).
+CXXFLAGS := -std=c++17 -O2 -g -Wall -Wextra -Isrc $(SDL_CFLAGS) -isystem third_party/dr_libs -MMD -MP
+CXXFLAGS_EXTRA ?=
+CXXFLAGS += $(CXXFLAGS_EXTRA)
 
 SRCS     := $(wildcard src/runtime/*.cpp src/platform/*.cpp src/verify/*.cpp src/recomp/*.cpp src/game/*.cpp src/names/*.cpp)
 OBJS     := $(SRCS:%.cpp=$(BUILD)/%.o)
 
-all: $(BUILD)/cv3.exe $(BUILD)/SDL2.dll
+all: $(BUILD)/$(EXE) $(EXTRAS)
 
 $(BUILD)/SDL2.dll: $(SDL_DIR)/bin/SDL2.dll
 	cp $< $@
@@ -63,7 +78,7 @@ $(GEN_STAMP): $(RECOMP_INPUTS) $(FLAGS_FILE)
 
 # gen/ file names are only known after generation, so the exe rule
 # re-expands them via a recursive make.
-$(BUILD)/cv3.exe: $(OBJS) $(GEN_STAMP)
+$(BUILD)/$(EXE): $(OBJS) $(GEN_STAMP)
 	@$(MAKE) --no-print-directory gen-objs
 	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(patsubst %.cpp,$(BUILD)/%.o,$(wildcard gen/*.cpp gen/lowlevel/*.cpp)) $(LDLIBS)
 
@@ -81,7 +96,7 @@ $(BUILD)/gen/%.o: gen/%.cpp
 
 else
 
-$(BUILD)/cv3.exe: $(OBJS)
+$(BUILD)/$(EXE): $(OBJS)
 	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
 endif

@@ -333,6 +333,21 @@ Options parse_args(int argc, char** argv) {
     return o;
 }
 
+// Where the player's ROMs go: the "rom" folder next to the executable (port/rom
+// for build/cv3), or in the user's own folder (~/.local/share/cv3/rom,
+// %APPDATA%\cv3\rom: for a game installed where its folder can't be written).
+std::vector<std::string> rom_folders(const std::string& base) {
+    std::vector<std::string> out = {base + "rom", base + "../rom"};
+    std::error_code ec;
+    if (!std::filesystem::is_directory(out[0], ec) && !std::filesystem::is_directory(out[1], ec)) {
+        if (char* pref = SDL_GetPrefPath("", "cv3")) {
+            out.push_back(std::string(pref) + "rom");
+            SDL_free(pref);
+        }
+    }
+    return out;
+}
+
 // The player's own ROM: any file in the "rom" folder next to the
 // executable that is Castlevania III (USA) (Rom checks its CRC32); for
 // developing, the disassembly's assembled ROM above the port. Empty if none.
@@ -342,9 +357,9 @@ std::string find_rom() {
         base = b;
         SDL_free(b);
     }
-    for (const char* folder : {"rom", "../rom"}) {   // (next to the exe; port/rom for build/cv3.exe)
+    for (const std::string& folder : rom_folders(base)) {
         std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(base + folder, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
             if (!entry.is_regular_file(ec)) continue;
             Rom probe;
             if (probe.load(entry.path().string()).empty()) return entry.path().string();
@@ -674,11 +689,13 @@ public:
             if (std::string err = famicom_.load(opt_.famicom_rom); !err.empty())
                 std::fprintf(stderr, "cv3: %s\n", err.c_str());
         }
-        for (const char* folder : {"rom", "../rom", "../.."}) {
+        std::vector<std::string> folders = rom_folders(base);
+        folders.push_back(base + "../..");
+        for (const std::string& folder : folders) {
             if (famicom_.loaded()) break;
-            const bool dev = std::string(folder) == "../..";   // (only .nes files there)
+            const bool dev = folder == base + "../..";   // (only .nes files there)
             std::error_code ec;
-            for (const auto& entry : std::filesystem::directory_iterator(base + folder, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
                 if (!entry.is_regular_file(ec) || entry.file_size(ec) > (1 << 20)) continue;
                 if (dev && entry.path().extension() != ".nes") continue;
                 if (famicom_.load(entry.path().string()).empty()) break;

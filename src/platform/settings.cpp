@@ -40,13 +40,26 @@ std::string trim(const std::string& s) {
 const char* filter_name(Settings::Filter f) { return kFilters[int(f)]; }
 const char* aspect_name(Settings::Aspect a) { return kAspects[int(a)]; }
 
+// Next to the executable (an unzipped release), unless that folder can't be
+// written (one installed for all users): then the user's own folder
+// (SDL_GetPrefPath: %APPDATA%\cv3, ~/.local/share/cv3). The save slots go
+// next to it.
 std::string Settings::default_path() {
     std::string dir;
     if (char* base = SDL_GetBasePath()) {
         dir = base;
         SDL_free(base);
     }
-    return dir + "cv3.ini";
+    std::string path = dir + "cv3.ini";
+    if (FILE* f = std::fopen(path.c_str(), "a")) {
+        std::fclose(f);
+        return path;
+    }
+    if (char* pref = SDL_GetPrefPath("", "cv3")) {
+        path = std::string(pref) + "cv3.ini";
+        SDL_free(pref);
+    }
+    return path;
 }
 
 bool Settings::load(const std::string& path) {

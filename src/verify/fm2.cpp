@@ -20,6 +20,7 @@ std::string Fm2Movie::load(const std::string& path) {
     frames.clear();
     std::string line;
     while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // (written on Windows)
         if (line.empty() || line[0] != '|') continue;
         // |command|port0|port1|port2|
         std::vector<std::string> fields;

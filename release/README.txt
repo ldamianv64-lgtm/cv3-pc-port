@@ -7,7 +7,7 @@ HOW TO PLAY
    folder. Any file name works. The game is not included: use a ROM you
    made from a cartridge you own. The European and Japanese versions are
    different games and won't work.
-2. Run cv3.exe.
+2. Run the game: cv3.exe on Windows, ./cv3 on Linux.
 
 If the ROM is missing or is a different version, the game says so and
 doesn't start. It checks the CRC32 of the ROM, without its 16-byte
@@ -15,6 +15,10 @@ header: ED2465BE.
 
 Windows may warn that the program is from an unknown publisher, because
 it isn't signed. Click "More info", then "Run anyway".
+
+On Linux the game uses the system's SDL2 library, which almost every
+desktop has. If it says libSDL2 is missing, install it (Ubuntu/Debian:
+sudo apt install libsdl2-2.0-0; Fedora: sudo dnf install SDL2).
 
 
 CONTROLS

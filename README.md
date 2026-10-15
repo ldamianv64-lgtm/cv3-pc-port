@@ -19,29 +19,37 @@ Windows may warn about an unknown publisher, because the program isn't
 signed: choose "More info", then "Run anyway". The zip's `README.txt` has
 the controls and options.
 
-## Building (Windows)
+## Building
 
-You need:
-- MinGW-w64 with g++ (C++17) and `mingw32-make`, for example from
-  [WinLibs](https://winlibs.com/) or MSYS2;
-- a bash shell with `curl` and `tar`, such as Git Bash, to fetch the dependencies.
+**Windows.** You need MinGW-w64 with g++ (C++17) and `mingw32-make`, for
+example from [WinLibs](https://winlibs.com/) or MSYS2, and a bash shell
+with `curl` and `tar`, such as Git Bash, to fetch the dependencies.
 
 ```sh
 bash tools/get_deps.sh      # SDL2 and dr_mp3 into third_party/
 mingw32-make -j8            # builds build/cv3.exe (and copies SDL2.dll)
 ```
 
-`bash tools/package_release.sh 0.1.0` makes a release zip in `dist/`: a
-clean, stripped build with `SDL2.dll`, an empty `rom/` folder, the
-`release/` readmes and the notices.
+**Linux.** You need g++ (C++17), make, curl and SDL2's development files.
 
-Other systems: the code is portable C++ on SDL2, but only the MinGW build
-has been tested. The Makefile is a small starting point for others.
+```sh
+sudo apt install g++ make curl libsdl2-dev    # Fedora: sudo dnf install gcc-c++ make curl SDL2-devel
+bash tools/get_deps.sh      # dr_mp3 into third_party/
+make -j8                    # builds build/cv3
+```
+
+`bash tools/package_release.sh 0.1.0` makes a release in `dist/`: a clean,
+stripped build, an empty `rom/` folder, the `release/` readmes and the
+notices. On Windows it's a zip with `SDL2.dll`; on Linux a `.tar.gz`
+(using the system's SDL2). The Linux build is tested under WSL (Ubuntu
+24.04): it replays a whole recorded playthrough exactly as on Windows.
 
 ## Running
 
-Put your ROM in the `rom/` folder (any file name), then run `build/cv3.exe`.
-The game looks for `rom/` next to the executable and one folder above it.
+Put your ROM in the `rom/` folder (any file name), then run `build/cv3.exe`
+(Linux: `build/cv3`). The game looks for `rom/` next to the executable and
+one folder above it, else in your own folder (`~/.local/share/cv3/rom`,
+`%APPDATA%\cv3\rom`).
 It checks the ROM's CRC32: `ED2465BE`, counting PRG and CHR but not the
 16-byte header. Any other file is refused with a message saying so.
 
