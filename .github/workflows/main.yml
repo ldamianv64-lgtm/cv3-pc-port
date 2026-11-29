@@ -1,10 +1,9 @@
-YAML
 name: Build Windows (MinGW)
 
 on:
   workflow_dispatch:
   push:
-    branches: [ "**" ]
+    branches: [main]
 
 jobs:
   build-windows:
@@ -33,4 +32,3 @@ jobs:
         with:
           name: cv3-windows-build
           path: build/
-        
