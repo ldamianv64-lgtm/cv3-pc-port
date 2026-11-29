@@ -7,6 +7,7 @@
 // - points (BCD), extra lives, hearts, and the HUD's numbers and bars;
 // - the debug menu (main script 07) and the cursors of the menus;
 // - starting a game (special names), restarting a room after death.
+#include "game/coop.h"
 #include "game/bank80.h"
 #include "game/fixed_bank.h"
 #include "game/kernel.h"
@@ -374,6 +375,17 @@ namespace {
 void print_hearts(Machine& m) {   // sub_8C97_print_hearts_amount
     set_ppu_address(m, 0x2077);
     print_number(m, ram(m, ram_hearts));
+    if (m.tweaks.coop) {   // (couch co-op) player 2's hearts, under its bar: heart, "=", two digits (blank when it is not in play)
+        const bool in_play = m.coop.have;
+        const uint8_t h = in_play ? coop::player2_hearts(m) : 0;
+        set_ppu_address(m, 0x20A7);
+        uint8_t x = open_record(m, con_buf_mode_01);
+        buffer(m, x++) = in_play ? 0x91 : 0x00;
+        buffer(m, x++) = in_play ? 0x4C : 0x00;
+        buffer(m, x++) = in_play ? uint8_t(0x41 + h / 10 % 10) : 0x00;
+        buffer(m, x++) = in_play ? uint8_t(0x41 + h % 10) : 0x00;
+        close_record(m, x);
+    }
 }
 
 // sub_8CD1: a bar of 8 tiles for ram_0008 points of health: a full tile
@@ -841,10 +853,20 @@ void print_hp(Machine& m) {
     ram(m, ram_000B_t000_fill_tile_2) = 0x84;
     health_bar(m);
     set_ppu_address(m, 0x2087);
-    ram(m, ram_0008_t06A_hp) = ram(m, ram_hp_boss);
+    // (couch co-op) the boss bar's place also shows player 2's health, with the same bar and a "P2" label.
+    const bool player2 = coop::shows_player2_bar(m);
+    ram(m, ram_0008_t06A_hp) = player2 ? coop::player2_hp(m) : ram(m, ram_hp_boss);
     ram(m, ram_000A_t018_fill_tile_1) = 0x93;
     ram(m, ram_000B_t000_fill_tile_2) = 0x94;
     health_bar(m);
+    if (m.tweaks.coop) {   // the row's label: "P2" or "ENEMY" (font tiles)
+        static const uint8_t kP2[5] = {0x5F, 0x43, 0x00, 0x00, 0x00};
+        static const uint8_t kEnemy[5] = {0x54, 0x5D, 0x54, 0x5C, 0x68};
+        set_ppu_address(m, 0x2080);
+        uint8_t x = open_record(m, con_buf_mode_01);
+        for (uint8_t t : player2 ? kP2 : kEnemy) buffer(m, x++) = t;
+        close_record(m, x);
+    }
 }
 
 // sub_8E4B_print_partner_portrait: the other character's (tbl_8E5D), if any.

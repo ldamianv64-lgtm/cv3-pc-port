@@ -238,6 +238,17 @@ public:
     SpriteArt obj_art[0x1C] = {};
     uint64_t obj_art_frame[0x1C] = {};   // frame_count + 1 it was set for (0: none)
 
+    // (couch co-op, game/coop.cpp) player 2's saved state; state, so run-ahead and save states keep it.
+    struct CoopState {
+        alignas(8) uint8_t ctx[192] = {};   // game/coop.cpp's Context
+        bool have = false;                  // player 2 exists
+        bool ran = false;                   // it ran this frame (it is on the screen)
+        int dead = 0;                       // frames left sitting out after being hurt to death
+        uint8_t character = 0xFF;           // player 2's character (0xFF: not chosen yet, Tweaks::coop_character)
+        uint8_t inventory[4] = {0, 0, 0, 5};   // its subweapon, multiplier, power and hearts, kept across respawns
+        uint64_t last = 0;                  // the frame it last ran in
+    } coop;
+
     // Enhancements the game code checks (settings, not state: copy_state_from
     // leaves them). All off is the original game.
     struct Tweaks {
@@ -245,6 +256,8 @@ public:
         bool fast_doors = false;           // doors open and the camera scrolls faster (game/gameplay.cpp)
         bool air_control = false;          // Left/Right steer jumps and falls (game/player_motion.cpp)
         bool stair_jumps = false;          // jumping off stairs and landing on them (game/stair_jumps.cpp)
+        bool coop = false;                 // a second player on pad 2 (game/coop.cpp)
+        uint8_t coop_character = 0;        // its first character: 0 Trevor, 1 Sypha, 2 Grant, 3 Alucard
         bool fast_swap = false;            // Select swaps characters at once (game/stage_events.cpp)
         bool modern_difficulty = false;    // unlimited lives: deaths restart at the checkpoint (game/main_script.cpp)
         int wide_margin = 0;               // widescreen gameplay: the margins' width (game/wide_gameplay.h)

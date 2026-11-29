@@ -2,6 +2,7 @@
 //
 // The script interpreter and the opcode list: ai_script.cpp.
 #include "game/ai_internal.h"
+#include "game/coop.h"
 
 namespace game::objects::ai {
 
@@ -17,6 +18,20 @@ void pick_up(Machine& m, uint8_t x) {
     far_call(m, 0x80, display_subweapon);
 }
 
+// (Couch co-op) player 2 touches the item: it takes it, with its own state (its
+// subweapon, health, whip); the hearts and lives it gains are shared.
+bool player2_takes(Machine& m, uint8_t x) {
+    if (!m.tweaks.coop) return false;
+    bool took = false;
+    coop::as_player2(m, [&] {
+        if (!touching_player(m, x)) return;
+        took = true;
+        m.cpu.x = x;
+        game::pick_up(m);
+    });
+    return took;
+}
+
 // loc_A054: picked up (two steps on), or landed (8 pixels down, a big
 // heart 2: still, $A0 frames to wait, on); in the flooded Sunken City gone
 // below the water line, with a splash unless a big heart.
@@ -28,6 +43,12 @@ void item_land(Step s) {
         next(m, x);
         clear_speed(m, x);
         pick_up(m, x);
+        return;
+    }
+    if (player2_takes(m, x)) {
+        next(m, x);
+        next(m, x);
+        clear_speed(m, x);
         return;
     }
     bool heart = field(m, ram_obj_id, x) == 0xAE;
@@ -61,6 +82,10 @@ void op_item_wait(Step s) {
     if (touching_player(m, x)) {
         next(m, x);
         pick_up(m, x);
+        return;
+    }
+    if (player2_takes(m, x)) {
+        next(m, x);
         return;
     }
     if (block_at_object(m, x, 0x00, 0x08) == 0) {

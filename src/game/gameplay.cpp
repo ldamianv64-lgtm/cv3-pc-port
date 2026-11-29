@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 #include "game/bank80.h"
+#include "game/coop.h"
 #include "game/fixed_bank.h"
 #include "game/kernel.h"
 #include "game/level_engine.h"
@@ -106,8 +107,10 @@ void run_objects(Machine& m) {
 void play_frame(Machine& m) {
     if (try_to_swap_players(m)) return;
     hud_and_player(m);
+    if (m.tweaks.coop) coop::player2_frame(m);   // (couch co-op: player 2 on pad 2)
     if (player_dying(m)) return;
     if (m.ram[ram_0078_flag] == 0) horizontal_scrolling(m);
+    if (m.tweaks.coop) coop::scroll(m);
     run_objects(m);
 }
 
