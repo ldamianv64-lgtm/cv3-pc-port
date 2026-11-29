@@ -1,0 +1,43 @@
+
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            curl
+            tar
+
+      - name: Download dependencies
+        shell: msys2 {0}
+        run: bash tools/get_deps.sh
+
+      - name: Compile
+        shell: msys2 {0}
+        run: mingw32-make -j8
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: cv3-windows
+          path: |
+            build/cv3.exe
+            build/SDL2.dll
+          if-no-files-found: error
