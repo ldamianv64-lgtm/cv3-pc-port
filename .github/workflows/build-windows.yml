@@ -33,11 +33,18 @@ jobs:
         shell: msys2 {0}
         run: mingw32-make -j8
 
+      - name: Bundle MinGW runtime DLLs
+        shell: msys2 {0}
+        run: |
+          cp /mingw64/bin/libwinpthread-1.dll build/
+          cp /mingw64/bin/libgcc_s_seh-1.dll build/
+          cp /mingw64/bin/libstdc++-6.dll build/
+
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: cv3-windows
           path: |
             build/cv3.exe
-            build/SDL2.dll
+            build/*.dll
           if-no-files-found: error
