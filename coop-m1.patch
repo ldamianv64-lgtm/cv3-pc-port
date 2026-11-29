@@ -1,0 +1,794 @@
+diff -ruN a/src/game/ai_items.cpp b/src/game/ai_items.cpp
+--- a/src/game/ai_items.cpp	2026-11-27 01:17:03.623105718 +0000
++++ b/src/game/ai_items.cpp	2026-11-29 10:32:13.525852275 +0000
+@@ -2,6 +2,7 @@
+ //
+ // The script interpreter and the opcode list: ai_script.cpp.
+ #include "game/ai_internal.h"
++#include "game/coop.h"
+ 
+ namespace game::objects::ai {
+ 
+@@ -17,6 +18,20 @@
+     far_call(m, 0x80, display_subweapon);
+ }
+ 
++// (Couch co-op) player 2 touches the item: it takes it, with its own state (its
++// subweapon, health, whip); the hearts and lives it gains are shared.
++bool player2_takes(Machine& m, uint8_t x) {
++    if (!m.tweaks.coop) return false;
++    bool took = false;
++    coop::as_player2(m, [&] {
++        if (!touching_player(m, x)) return;
++        took = true;
++        m.cpu.x = x;
++        game::pick_up(m);
++    });
++    return took;
++}
++
+ // loc_A054: picked up (two steps on), or landed (8 pixels down, a big
+ // heart 2: still, $A0 frames to wait, on); in the flooded Sunken City gone
+ // below the water line, with a splash unless a big heart.
+@@ -30,6 +45,12 @@
+         pick_up(m, x);
+         return;
+     }
++    if (player2_takes(m, x)) {
++        next(m, x);
++        next(m, x);
++        clear_speed(m, x);
++        return;
++    }
+     bool heart = field(m, ram_obj_id, x) == 0xAE;
+     if (block_at_object(m, x, 0x00, heart ? 0x02 : 0x08) != 0) {
+         clear_speed(m, x);
+@@ -63,6 +84,10 @@
+         pick_up(m, x);
+         return;
+     }
++    if (player2_takes(m, x)) {
++        next(m, x);
++        return;
++    }
+     if (block_at_object(m, x, 0x00, 0x08) == 0) {
+         field(m, ram_obj_ai_subscript, x) = 0x01;
+         return;
+diff -ruN a/src/game/coop.cpp b/src/game/coop.cpp
+--- a/src/game/coop.cpp	1970-01-01 00:00:00.000000000 +0000
++++ b/src/game/coop.cpp	2026-11-29 10:32:13.530625867 +0000
+@@ -0,0 +1,414 @@
++// Couch co-op, milestone 1: player 2 by swapping a saved copy of the
++// player's state in around player_frame. See coop.h and COOP_DESIGN.md.
++#include "game/coop.h"
++
++#include <cstring>
++
++#include "game/kernel.h"
++#include "game/objects.h"
++#include "game/player.h"
++#include "game/sprites.h"
++#include "names/labels.h"
++#include "names/ram.h"
++#include "names/val.h"
++
++namespace game::coop {
++
++namespace {
++
++// Object slots the player code owns: the player and its four weapon slots.
++constexpr uint8_t kSlots[] = {0, con_obj_index_weapon, con_obj_index_weapon + 1,
++                              con_obj_index_weapon + 2, con_obj_index_weapon + 3};
++constexpr int kSlotCount = sizeof(kSlots);
++
++// The per-slot arrays (names/ram.h): seven of 0x1C slots from $0400, then
++// sixteen of 0x17 slots from $04C4. Every slot in kSlots is below 0x17, so
++// all of these hold it. ($0633 and up are enemy-only arrays of slots
++// 1-$12; they are not the player's.)
++constexpr int kWideArrays = 7, kWideSize = 0x1C, kWideBase = 0x0400;
++constexpr int kNarrowArrays = 16, kNarrowSize = 0x17, kNarrowBase = 0x04C4;
++constexpr int kArrays = kWideArrays + kNarrowArrays;
++
++uint16_t array_base(int k) {
++    return k < kWideArrays ? uint16_t(kWideBase + k * kWideSize)
++                           : uint16_t(kNarrowBase + (k - kWideArrays) * kNarrowSize);
++}
++
++// Player-owned zero page: state that carries from one frame to the next
++// and belongs to one player. (Chosen by reading player*.cpp; the port's
++// --ram-liveness run is the way to check this list. See COOP_DESIGN.md.)
++constexpr uint16_t kOwnZeroPage[] = {
++    ram_player,
++    ram_0039,        // the pair of characters: player 2 is alone, as its own character
++    ram_partner,
++    ram_hp_player,
++    ram_invinc_timer,
++    ram_0081_damage_type,
++    ram_copy_plr_id,
++    ram_subweapon_id,
++    ram_subweapon_multiplier,
++    ram_subweapon_power,
++    ram_008B,
++    ram_0090,
++    ram_0091_object_index,
++    ram_0093_speed_config,
++    ram_0094_object_index,
++    ram_0095_speed_config,
++    ram_009D_flag,
++    ram_00AD_timer,
++    ram_00AE_Alucard_bat_timer,
++    ram_00AF,
++    ram_00B7_flag,
++    ram_00B8_object_index,
++    ram_00B9_disable_movement_timer,
++    ram_00BF_death_script,
++    ram_00C8_flag,
++    ram_00CF,
++    ram_00D0_pos_X_lo,
++    ram_00D2,
++    ram_00D3_pos_Y_lo,
++    ram_00D4,
++    ram_hearts,      // player 2 has its own hearts (added last: the others keep their positions)
++};
++constexpr int kOwnCount = sizeof(kOwnZeroPage) / sizeof(kOwnZeroPage[0]);
++
++// Shared state: put back after player 2's frame, so it cannot change them.
++// The camera and level scripts are player 1's; the timer, lives, hearts and
++// stopwatch must not be counted twice.
++constexpr uint16_t kShared[] = {
++    ram_cam_pos_lo,
++    ram_cam_pos_hi,
++    ram_0058,
++    ram_camera_movement_direction,
++    ram_blk_scroll_type,
++    ram_006B_subscript,
++    ram_006E_cam_speed,
++    ram_0071_blk_config_cam_pos_hi,
++    ram_prev_blk_scroll_type,
++    ram_0074_flag,
++    ram_0078_flag,
++    ram_007D,
++    ram_blk_timer_0xx,
++    ram_blk_timer_x00,
++    ram_lives,
++    ram_stopwatch_flag,
++    ram_stopwatch_timer,
++    ram_main_script,
++    ram_0019_subscript,
++    ram_002A_script,
++    ram_009F_copy_002A_script,
++    ram_frm_cnt,
++    ram_pause_ability_flag,
++    uint16_t(ram_btn_hold + 0),
++    uint16_t(ram_btn_press + 0),
++};
++constexpr int kSharedCount = sizeof(kShared) / sizeof(kShared[0]);
++
++struct Context {
++    uint8_t slot[kArrays][kSlotCount];
++    uint8_t own[kOwnCount];
++};
++
++struct Saved {
++    Context ctx;
++    uint8_t shared[kSharedCount];
++};
++
++void save(const Machine& m, Context& c) {
++    for (int k = 0; k < kArrays; k++)
++        for (int s = 0; s < kSlotCount; s++) c.slot[k][s] = m.ram[array_base(k) + kSlots[s]];
++    for (int i = 0; i < kOwnCount; i++) c.own[i] = m.ram[kOwnZeroPage[i]];
++}
++
++void load(Machine& m, const Context& c) {
++    for (int k = 0; k < kArrays; k++)
++        for (int s = 0; s < kSlotCount; s++) m.ram[array_base(k) + kSlots[s]] = c.slot[k][s];
++    for (int i = 0; i < kOwnCount; i++) m.ram[kOwnZeroPage[i]] = c.own[i];
++}
++
++static_assert(sizeof(Context) <= sizeof(Machine::CoopState::ctx), "Machine::CoopState::ctx is too small");
++
++// Player 2's saved state lives in the Machine (run-ahead and save states copy it).
++Context& saved_player2(Machine& m) { return *reinterpret_cast<Context*>(m.coop.ctx); }
++
++constexpr uint8_t kIconX = 0x60, kIconY = 0x2C;   // player 2's subweapon icon in the HUD
++constexpr uint8_t kStartOffsetX = 0x10;   // appears this far right of player 1
++constexpr uint8_t kMinX = 0x08, kMaxX = 0xF0;   // player 2 stays on player 1's screen
++constexpr int kDownFrames = 90;           // out of play after dying
++constexpr int kPos = 2;                   // array index of pos_X_lo (see array_base)
++
++// Player 1's state and the shared bytes, held while player 2's is swapped in.
++class SwapIn {
++public:
++    SwapIn(Machine& m, const Context& other) : m_(m) {
++        save(m_, p1_);
++        for (int i = 0; i < kSharedCount; i++) shared_[i] = m_.ram[kShared[i]];
++        load(m_, other);
++    }
++    // Player 2's state as the code left it, and player 1 back.
++    // keep_economy: hearts and lives are not put back (what player 2 picks up is shared).
++    void finish(Context& other, bool keep_economy = false) {
++        save(m_, other);
++        load(m_, p1_);
++        for (int i = 0; i < kSharedCount; i++) {
++            if (keep_economy && kShared[i] == ram_lives) continue;
++            m_.ram[kShared[i]] = shared_[i];
++        }
++    }
++    const Context& player1() const { return p1_; }
++private:
++    Machine& m_;
++    Context p1_;
++    uint8_t shared_[kSharedCount];
++};
++
++bool horizontal_play(const Machine& m) { return !(m.ram[ram_blk_scroll_type] & 0x80); }
++
++void clamp_x(uint8_t& x) {
++    if (x < kMinX) x = kMinX;
++    if (x > kMaxX) x = kMaxX;
++}
++
++bool p1_dying(const Machine& m) { return (m.ram[ram_00BF_death_script] | m.ram[ram_plr_state]) & 0x80; }
++
++int array_of(uint16_t addr) { return addr < kNarrowBase ? (addr - kWideBase) / kWideSize : kWideArrays + (addr - kNarrowBase) / kNarrowSize; }
++
++int own_index(uint16_t addr) {
++    for (int i = 0; i < kOwnCount; i++)
++        if (kOwnZeroPage[i] == addr) return i;
++    return 0;
++}
++
++// Sprite banks of each character (0 Trevor, 1 Sypha, 2 Grant, 3 Alucard), tbl_800F_chr_bank in bank $80
++// (the port's partner_scene.cpp keeps the same list).
++constexpr uint8_t kBankOf[4] = {0x00, 0x04, 0x02, 0x06};
++
++// Player 2 appears beside player 1, as its own character, standing, at player 1's health.
++void spawn(Machine& m) {
++    Context& p2 = saved_player2(m);
++    save(m, p2);
++    uint8_t x = uint8_t(p2.slot[kPos][0] + kStartOffsetX);
++    if (x > kMaxX) x = uint8_t(p2.slot[kPos][0] - kStartOffsetX);
++    p2.slot[kPos][0] = x;
++    if (m.coop.character > 3) m.coop.character = m.tweaks.coop_character & 3;
++    const uint8_t who = m.coop.character;
++    auto slot = [&](uint16_t array, uint8_t v) { p2.slot[array_of(array)][0] = v; };
++    slot(ram_plr_id, who);              // the player's object id is its character
++    slot(ram_obj_type, uint8_t(who << 1));   // and its sprite type (Trevor 0, Sypha 2, Grant 4, Alucard 6)
++    slot(ram_obj_anim_id, 0x02);        // standing, like the others' idle pose
++    slot(ram_plr_state, 0x02);
++    slot(ram_obj_spr_A, 0);
++    slot(ram_obj_flags, 0);
++    for (uint16_t speed : {ram_plr_spd_X_lo, ram_plr_spd_X_fr, ram_plr_spd_Y_lo, ram_plr_spd_Y_fr}) slot(speed, 0);
++    auto own = [&](uint16_t a, uint8_t v) { p2.own[own_index(a)] = v; };
++    own(ram_player, 0);
++    own(ram_0039, who);
++    own(ram_partner, 0xFF);             // no partner
++    own(ram_subweapon_id, m.coop.inventory[0]);
++    own(ram_subweapon_multiplier, m.coop.inventory[1]);
++    own(ram_subweapon_power, m.coop.inventory[2]);
++    own(ram_hearts, m.coop.inventory[3]);
++    own(ram_0081_damage_type, 0);
++    own(ram_00BF_death_script, 0);
++    m.coop.have = true;
++    m.coop.dead = 0;
++}
++
++void reset_state(Machine& m) {
++    m.coop.have = false;
++    m.coop.ran = false;
++    m.coop.dead = 0;
++}
++
++}  // namespace
++
++void reset(Machine& m) { reset_state(m); }
++
++void player2_frame(Machine& m) {
++    m.coop.ran = false;
++    // Horizontal rooms in play only (milestone 1); a gap in the frames (a door, a
++    // cutscene, a death, the map) puts player 2 beside player 1 again.
++    if (!horizontal_play(m) || p1_dying(m)) {
++        reset_state(m);
++        return;
++    }
++    if (m.frame_count != m.coop.last + 1) reset_state(m);
++    m.coop.last = m.frame_count;
++
++    if (m.coop.dead > 0) {
++        if (--m.coop.dead > 0) return;   // still down: not on the screen
++        reset_state(m);
++    }
++    if (m.coop.have && (m.ram[ram_btn_press + 1] & con_btn_Select)) {   // Select on pad 2: the next character
++        m.coop.character = uint8_t((m.coop.character + 1) & 3);
++        const uint8_t fresh[4] = {0, 0, 0, 5};       // (a new character starts with nothing and 5 hearts)
++        for (int i = 0; i < 4; i++) m.coop.inventory[i] = fresh[i];
++        reset_state(m);
++    }
++    if (!m.coop.have) spawn(m);
++    Context& player2 = saved_player2(m);
++
++    const uint8_t pad2_hold = m.ram[ram_btn_hold + 1];
++    const uint8_t pad2_press = m.ram[ram_btn_press + 1];
++
++    SwapIn swap(m, player2);
++    m.ram[ram_btn_hold + 0] = pad2_hold;     // the player code reads pad 1's bytes
++    m.ram[ram_btn_press + 0] = pad2_press;
++    m.ram[ram_0078_flag] = 1;   // no scrolling by player 2: it walks the whole screen (move_x_free); player 1 moves the camera
++    prg_bankswitch(m, 0x9C);
++    player_frame(m);
++    clamp_x(m.ram[ram_plr_pos_X_lo]);
++    // Down (health gone, or the death state): not played out, since the original's
++    // death plays the death music and ends the level. Out for a while instead.
++    const bool down = m.ram[ram_hp_player] == 0 || (m.ram[ram_00BF_death_script] & 0x80) != 0;
++    m.coop.inventory[0] = m.ram[ram_subweapon_id];
++    m.coop.inventory[1] = m.ram[ram_subweapon_multiplier];
++    m.coop.inventory[2] = m.ram[ram_subweapon_power];
++    m.coop.inventory[3] = m.ram[ram_hearts];
++    swap.finish(player2);
++
++    if (down) m.coop.dead = kDownFrames;
++    else m.coop.ran = true;
++}
++
++// After the camera has moved (ram_006E_cam_speed): player 2 keeps its place in the
++// world like any object (scroll_with_camera), and stays on the screen.
++void scroll(Machine& m) {
++    if (!m.coop.ran || !horizontal_play(m) || m.ram[ram_0078_flag] != 0) return;
++    uint8_t& x = saved_player2(m).slot[kPos][0];
++    x = uint8_t(x - m.ram[ram_006E_cam_speed]);
++    clamp_x(x);
++}
++
++// Object x against player 2 and its weapons, after player 1's (object_frame.cpp).
++void contact(Machine& m, uint8_t x) {
++    if (!m.coop.ran) return;
++    Context& player2 = saved_player2(m);
++    SwapIn swap(m, player2);
++    objects::contact_and_hits(m, x);
++    swap.finish(player2);
++}
++
++bool shows_player2_bar(const Machine& m) {
++    return m.tweaks.coop && m.coop.have && m.ram[ram_hp_boss] == 0x40;
++}
++
++uint8_t player2_hearts(const Machine& m) {
++    const Context& c = *reinterpret_cast<const Context*>(m.coop.ctx);
++    for (int i = 0; i < kOwnCount; i++)
++        if (kOwnZeroPage[i] == ram_hearts) return c.own[i];
++    return 0;
++}
++
++uint8_t player2_hp(const Machine& m) {
++    const Context& c = *reinterpret_cast<const Context*>(m.coop.ctx);
++    for (int i = 0; i < kOwnCount; i++)
++        if (kOwnZeroPage[i] == ram_hp_player) return c.own[i];
++    return 0;
++}
++
++bool as_player2(Machine& m, const std::function<void()>& fn) {
++    if (!m.coop.ran) return false;
++    Context& player2 = saved_player2(m);
++    SwapIn swap(m, player2);
++    fn();
++    swap.finish(player2, true);
++    return true;
++}
++
++// Player 2's art: the frame's sprite banks and palettes with its character's own
++// tiles in $5120/$5121 and its colors in sprite palette 0 (read from the ROM:
++// tbl_85C9 names a list in tbl_98E4 of [PPU address] followed by 4 colors).
++void character_art(Machine& m, SpriteArt& art, uint8_t who) {
++    static const uint16_t kBanks[8] = {ram_chr_bank_5120,      ram_chr_bank_5121,      ram_chr_bank_5122,
++                                       ram_chr_bank_5123,      ram_chr_bank_5124_5128, ram_chr_bank_5125_____,
++                                       ram_chr_bank_5126_512A, ram_chr_bank_5127_512B};
++    for (int i = 0; i < 8; i++) art.banks[i] = m.ram[kBanks[i]];
++    art.banks[0] = uint16_t(con__chr_bank + kBankOf[who & 3]);
++    art.banks[1] = uint16_t(art.banks[0] + 1);
++    for (int i = 0; i < 16; i++) art.palette[i] = m.ppu.palette[0x10 + i];
++    prg_bankswitch_saving_previous(m, 0x80);
++    const uint8_t id = m.read(uint16_t(lbl::tbl_85C9_partner_sprite_palette + (who & 3)));
++    const uint16_t list = uint16_t(m.read(uint16_t(lbl::tbl_98E4 + id * 2)) | m.read(uint16_t(lbl::tbl_98E4 + id * 2 + 1)) << 8);
++    for (int i = 1; i < 4; i++) art.palette[i] = m.read(uint16_t(list + 2 + i));
++    m.cpu.a = m.ram[ram_0022_prg_bank];
++    prg_bankswitch(m, m.cpu.a);
++}
++
++// A piece of player 2 to draw: values for the seven drawing arrays (array_base order),
++// and whether it uses its character's art (the icon uses the HUD's own).
++struct Piece {
++    uint8_t v[kWideArrays];
++    bool character_art;
++};
++
++// Its subweapon's icon (tbl_8ECF, bank $80: anim, type, X, Y, palette), under its bar.
++bool icon_piece(Machine& m, Piece& out) {
++    const Context& c = *reinterpret_cast<const Context*>(m.coop.ctx);
++    uint8_t id = 0;
++    for (int i = 0; i < kOwnCount; i++)
++        if (kOwnZeroPage[i] == ram_subweapon_id) id = c.own[i];
++    if (id == 0) return false;
++    prg_bankswitch_saving_previous(m, 0x80);
++    const uint16_t at = uint16_t(lbl::tbl_8ECF + uint8_t(uint8_t(id << 2) + id));
++    uint8_t e[5];
++    for (int i = 0; i < 5; i++) e[i] = m.read(uint16_t(at + i));
++    m.cpu.a = m.ram[ram_0022_prg_bank];
++    prg_bankswitch(m, m.cpu.a);
++    out.v[0] = e[0];                  // anim_id
++    out.v[1] = kIconY;                // pos_Y_lo
++    out.v[2] = kIconX;                // pos_X_lo
++    out.v[3] = e[4];                  // spr_A
++    out.v[4] = 0;                     // flags
++    out.v[5] = e[1];                  // type
++    out.v[6] = 0x01;                  // facing
++    out.character_art = false;
++    return true;
++}
++
++// Player 2 is shown through object slots that nothing is using at the moment:
++// its body (its slot 0), up to four pieces of weapon (its slots $13-$16: the
++// whip, spells, thrown subweapons) and its subweapon's icon in the HUD. The
++// hosts are the spare slots $17, $1A, $1B first, then any enemy slot without an
++// animation. $18/$19 are the HUD's. Their arrays are put back after the one draw.
++void draw(Machine& m) {
++    static const uint8_t kHosts[] = {0x17, 0x1A, 0x1B, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
++                                     0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12};
++    constexpr int kHostCount = sizeof(kHosts);
++    constexpr int kMaxPieces = kSlotCount + 1;
++    Piece piece[kMaxPieces];
++    uint8_t host[kMaxPieces] = {};
++    uint8_t saved[kMaxPieces][kWideArrays];
++    int count = 0;
++    if (m.coop.ran) {
++        const Context& player2 = saved_player2(m);
++        for (int s = 0; s < kSlotCount; s++) {
++            if (player2.slot[0][s] == 0) continue;                // no animation: not shown
++            for (int k = 0; k < kWideArrays; k++) piece[count].v[k] = player2.slot[k][s];
++            piece[count++].character_art = true;
++        }
++        if (icon_piece(m, piece[count])) count++;
++    }
++    int h = 0;
++    for (int n = 0; n < count; n++) {
++        while (h < kHostCount && m.ram[array_base(0) + kHosts[h]] != 0) h++;   // busy (anim_id)
++        if (h == kHostCount) break;
++        host[n] = kHosts[h++];
++        for (int k = 0; k < kWideArrays; k++) {
++            saved[n][k] = m.ram[array_base(k) + host[n]];
++            m.ram[array_base(k) + host[n]] = piece[n].v[k];
++        }
++        if (piece[n].character_art) {
++            character_art(m, m.obj_art[host[n]], m.coop.character);
++            m.obj_art_frame[host[n]] = m.frame_count + 1;
++        }
++    }
++    sprites::draw(m);
++    for (int n = 0; n < count; n++) {
++        if (host[n] == 0) continue;
++        for (int k = 0; k < kWideArrays; k++) m.ram[array_base(k) + host[n]] = saved[n][k];
++    }
++    m.coop.ran = false;
++}
++
++}  // namespace game::coop
+diff -ruN a/src/game/coop.h b/src/game/coop.h
+--- a/src/game/coop.h	1970-01-01 00:00:00.000000000 +0000
++++ b/src/game/coop.h	2026-11-29 10:32:13.530584550 +0000
+@@ -0,0 +1,52 @@
++#pragma once
++// Couch co-op, milestone 1 (see COOP_DESIGN.md): a second player that runs
++// the player's own code. Player 2 lives in a saved copy of everything the
++// player code owns (object slot 0, the weapon slots $13-$16, and the
++// player's zero-page state). Each frame, after player 1's, that copy is
++// swapped in, run through player_frame with pad 2's buttons, and swapped out.
++// Everything shared (camera, level timer, lives, hearts, scripts) is put
++// back afterwards, so only player 1 moves the camera and drives the game.
++//
++// Off unless Machine::tweaks.coop is set. Milestone 1 plays in horizontal
++// rooms only. Not yet done: a second controller in the window, the HUD,
++// vertical rooms, doors, different characters, drawing thrown subweapons.
++// Player 2 that is hurt to death sits out 90 frames and comes back beside
++// player 1 (the original's death would play the death music and end the level).
++#include <functional>
++
++#include "runtime/machine.h"
++
++namespace game::coop {
++
++// One frame of player 2, after player 1's player_frame (bank $9C mapped).
++void player2_frame(Machine& m);
++
++// After the camera has moved this frame: player 2 keeps its place in the world.
++void scroll(Machine& m);
++
++// Object x against player 2 and its weapons (called after player 1's contact).
++void contact(Machine& m, uint8_t x);
++
++// Run fn as player 2 (its state swapped in, as for contact): used for items it
++// touches. What it gains in hearts and lives stays, since those are shared.
++// Returns false, without running fn, when player 2 is not on the screen.
++bool as_player2(Machine& m, const std::function<void()>& fn);
++
++// The HUD's second bar (the boss bar's place and look, ram_hp_boss's row) shows
++// player 2's health while it is in play and no boss has been hurt yet.
++bool shows_player2_bar(const Machine& m);
++uint8_t player2_hp(const Machine& m);
++
++// Player 2's own hearts (the HUD prints them under its bar).
++uint8_t player2_hearts(const Machine& m);
++
++// The frame's sprite drawing (replaces sprites::draw when coop is on):
++// player 2's body and whip are shown through spare object slots
++// ($17, $1A, $1B, when free) for this one draw, then put back.
++void draw(Machine& m);
++
++// Forget player 2: it appears again beside player 1 on its next frame
++// (a new level, a death, a new game).
++void reset(Machine& m);
++
++}  // namespace game::coop
+diff -ruN a/src/game/gameplay.cpp b/src/game/gameplay.cpp
+--- a/src/game/gameplay.cpp	2026-11-27 01:17:03.623654991 +0000
++++ b/src/game/gameplay.cpp	2026-11-29 10:32:13.527148130 +0000
+@@ -16,6 +16,7 @@
+ #include <stdexcept>
+ 
+ #include "game/bank80.h"
++#include "game/coop.h"
+ #include "game/fixed_bank.h"
+ #include "game/kernel.h"
+ #include "game/level_engine.h"
+@@ -106,8 +107,10 @@
+ void play_frame(Machine& m) {
+     if (try_to_swap_players(m)) return;
+     hud_and_player(m);
++    if (m.tweaks.coop) coop::player2_frame(m);   // (couch co-op: player 2 on pad 2)
+     if (player_dying(m)) return;
+     if (m.ram[ram_0078_flag] == 0) horizontal_scrolling(m);
++    if (m.tweaks.coop) coop::scroll(m);
+     run_objects(m);
+ }
+ 
+diff -ruN a/src/game/hud.cpp b/src/game/hud.cpp
+--- a/src/game/hud.cpp	2026-11-27 01:17:03.623724537 +0000
++++ b/src/game/hud.cpp	2026-11-29 10:32:13.527305464 +0000
+@@ -7,6 +7,7 @@
+ // - points (BCD), extra lives, hearts, and the HUD's numbers and bars;
+ // - the debug menu (main script 07) and the cursors of the menus;
+ // - starting a game (special names), restarting a room after death.
++#include "game/coop.h"
+ #include "game/bank80.h"
+ #include "game/fixed_bank.h"
+ #include "game/kernel.h"
+@@ -374,6 +375,17 @@
+ void print_hearts(Machine& m) {   // sub_8C97_print_hearts_amount
+     set_ppu_address(m, 0x2077);
+     print_number(m, ram(m, ram_hearts));
++    if (m.tweaks.coop) {   // (couch co-op) player 2's hearts, under its bar: heart, "=", two digits (blank when it is not in play)
++        const bool in_play = m.coop.have;
++        const uint8_t h = in_play ? coop::player2_hearts(m) : 0;
++        set_ppu_address(m, 0x20A7);
++        uint8_t x = open_record(m, con_buf_mode_01);
++        buffer(m, x++) = in_play ? 0x91 : 0x00;
++        buffer(m, x++) = in_play ? 0x4C : 0x00;
++        buffer(m, x++) = in_play ? uint8_t(0x41 + h / 10 % 10) : 0x00;
++        buffer(m, x++) = in_play ? uint8_t(0x41 + h % 10) : 0x00;
++        close_record(m, x);
++    }
+ }
+ 
+ // sub_8CD1: a bar of 8 tiles for ram_0008 points of health: a full tile
+@@ -841,10 +853,20 @@
+     ram(m, ram_000B_t000_fill_tile_2) = 0x84;
+     health_bar(m);
+     set_ppu_address(m, 0x2087);
+-    ram(m, ram_0008_t06A_hp) = ram(m, ram_hp_boss);
++    // (couch co-op) the boss bar's place also shows player 2's health, with the same bar and a "P2" label.
++    const bool player2 = coop::shows_player2_bar(m);
++    ram(m, ram_0008_t06A_hp) = player2 ? coop::player2_hp(m) : ram(m, ram_hp_boss);
+     ram(m, ram_000A_t018_fill_tile_1) = 0x93;
+     ram(m, ram_000B_t000_fill_tile_2) = 0x94;
+     health_bar(m);
++    if (m.tweaks.coop) {   // the row's label: "P2" or "ENEMY" (font tiles)
++        static const uint8_t kP2[5] = {0x5F, 0x43, 0x00, 0x00, 0x00};
++        static const uint8_t kEnemy[5] = {0x54, 0x5D, 0x54, 0x5C, 0x68};
++        set_ppu_address(m, 0x2080);
++        uint8_t x = open_record(m, con_buf_mode_01);
++        for (uint8_t t : player2 ? kP2 : kEnemy) buffer(m, x++) = t;
++        close_record(m, x);
++    }
+ }
+ 
+ // sub_8E4B_print_partner_portrait: the other character's (tbl_8E5D), if any.
+diff -ruN a/src/game/kernel.cpp b/src/game/kernel.cpp
+--- a/src/game/kernel.cpp	2026-11-27 01:17:03.623814474 +0000
++++ b/src/game/kernel.cpp	2026-11-29 10:32:13.527680963 +0000
+@@ -5,6 +5,7 @@
+ // recompiled code, and leave the registers those callers may rely on.
+ #include "game/kernel.h"
+ 
++#include "game/coop.h"
+ #include "game/hw.h"
+ #include "game/main_script.h"
+ #include "game/rewrite.h"
+@@ -405,7 +406,8 @@
+     sub_E27A_read_joysticks(m);
+     main_script_handler(m);
+     prg_bankswitch(m, kBankSprites);
+-    sprites::draw(m);
++    if (m.tweaks.coop) coop::draw(m);   // (player 2 on pad 2)
++    else sprites::draw(m);
+     write_byte_to_buffer(m, 0);   // end of this frame's PPU updates
+     m.ram[ram_001B_nmi_flag] = 0;
+     spend(m, 60);
+diff -ruN a/src/game/object_frame.cpp b/src/game/object_frame.cpp
+--- a/src/game/object_frame.cpp	2026-11-27 01:17:03.624101428 +0000
++++ b/src/game/object_frame.cpp	2026-11-29 10:32:13.528471692 +0000
+@@ -15,6 +15,7 @@
+ #include <algorithm>
+ #include <cstring>
+ 
++#include "game/coop.h"
+ #include "game/kernel.h"
+ #include "game/main_script.h"
+ #include "game/objects.h"
+@@ -220,6 +221,13 @@
+     m.cpu.x = x;
+     uint8_t id = m.ram[ram_obj_id + x];
+     if (id == 0) return;   // destroyed
++    if (m.tweaks.coop) {   // (couch co-op) the same against player 2
++        coop::contact(m, x);
++        x = m.ram[ram_006C_object_index];
++        m.cpu.x = x;
++        id = m.ram[ram_obj_id + x];
++        if (id == 0) return;
++    }
+     bool skip = false;   // to loc_FE73
+     if (id < 0x40) {
+         prg_bankswitch(m, 0x92);
+diff -ruN a/src/platform/main.cpp b/src/platform/main.cpp
+--- a/src/platform/main.cpp	2026-11-27 01:17:03.625231976 +0000
++++ b/src/platform/main.cpp	2026-11-29 10:32:13.531423005 +0000
+@@ -132,6 +132,8 @@
+     bool random_bosses = false;       // --random-bosses
+     bool random_start = false;        // --random-start
+     bool random_allies = false;       // --random-allies
++    bool coop = false;                // --coop: a second player on pad 2 (game/coop.cpp; milestone 1)
++    int coop_character = 0;           // --p2 NAME: player 2's first character (trevor, sypha, grant, alucard)
+     int force_boss = -1;              // --force-boss N: (tests) boss N of the table in every boss room
+     int save_slot = -1;               // --save-slot N: (tests) save to slot N (0-2) as stages start
+     int load_slot = -1;               // --load-slot N: start the game from slot N
+@@ -271,6 +273,12 @@
+             o.random_start = true;
+         } else if (a == "--random-allies") {
+             o.random_allies = true;
++        } else if (a == "--coop") {
++            o.coop = true;
++        } else if (a == "--p2" && i + 1 < argc) {
++            std::string v = argv[++i];
++            o.coop = true;
++            o.coop_character = v == "sypha" ? 1 : v == "grant" ? 2 : v == "alucard" ? 3 : 0;
+         } else if (a == "--random-enemies") {
+             o.random_enemies = true;
+         } else if (a == "--random-anywhere") {
+@@ -536,6 +544,7 @@
+     bool frame(const FrameOptions& fo = {});
+ 
+     uint8_t poll_input();   // window events + keyboard/gamepad; sets quit_
++    uint8_t second_pad();   // --coop: player 2's gamepad (the only one, else the second)
+     // The menu (Esc, and at startup): while it is open the game is paused
+     // and menu_frame() shows it instead of a game frame.
+     bool menu_open() const { return menu_.is_open(); }
+@@ -631,6 +640,7 @@
+     SDL_Rect picture_rect(int w, int h) const;
+     SDL_AudioDeviceID audio_dev_ = 0;
+     SDL_GameController* pad_ = nullptr;
++    SDL_GameController* pad2_ = nullptr;   // --coop: a second gamepad
+ 
+     // Pacing (see show_frame): with vsync on a display at about k x 60 Hz,
+     // each game frame stays up for exactly k refreshes; otherwise the clock
+@@ -890,6 +900,8 @@
+     m.tweaks.random_streams = settings_.random_streams || opt_.random_streams;
+     m.tweaks.random_start = settings_.random_start || opt_.random_start;
+     m.tweaks.random_allies = settings_.random_allies || opt_.random_allies || !opt_.allies.empty();
++    m.tweaks.coop = opt_.coop;
++    m.tweaks.coop_character = uint8_t(opt_.coop_character);
+     uint32_t seed = opt_.random_seed ? opt_.random_seed : uint32_t(SDL_GetPerformanceCounter() ^ (SDL_GetTicks() << 16));
+     game::randomizer::seed(m, seed);
+     for (size_t i = 0; i < opt_.allies.size() && i < 3; i++) {   // --allies: (tests) instead of the seed's shuffle
+@@ -1070,6 +1082,7 @@
+ void Session::close_window() {
+     if (!window_) return;
+     if (pad_) SDL_GameControllerClose(pad_);
++    if (pad2_) SDL_GameControllerClose(pad2_);
+     if (audio_dev_) SDL_CloseAudioDevice(audio_dev_);
+     if (smooth_tex_) SDL_DestroyTexture(smooth_tex_);
+     if (prescaled_) SDL_DestroyTexture(prescaled_);
+@@ -1117,6 +1130,7 @@
+             if (audio_dev_) SDL_PauseAudioDevice(audio_dev_, 1);
+         }
+         else if (e.type == SDL_CONTROLLERDEVICEADDED && !pad_) pad_ = SDL_GameControllerOpen(e.cdevice.which);
++        else if (e.type == SDL_CONTROLLERDEVICEADDED && opt_.coop && !pad2_) pad2_ = SDL_GameControllerOpen(e.cdevice.which);
+         else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) choose_pacing();
+         else if (e.type == SDL_KEYDOWN && !e.key.repeat &&
+                  (e.key.keysym.sym == SDLK_F11 ||
+@@ -1136,7 +1150,8 @@
+                         smooth_ && !vsync_ ? " (no effect without vsync)" : "");
+         }
+     }
+-    uint8_t pads = keyboard_buttons() | pad_buttons(pad_);
++    // (--coop) with one gamepad it is player 2's and player 1 uses the keyboard; with two, the first is player 1's.
++    uint8_t pads = keyboard_buttons() | pad_buttons(opt_.coop && !pad2_ ? nullptr : pad_);
+     if (hold_input_) {   // the key that closed the menu is not the game's
+         if (pads != 0) return 0;
+         hold_input_ = false;
+@@ -1144,6 +1159,11 @@
+     return pads;
+ }
+ 
++uint8_t Session::second_pad() {
++    if (!opt_.coop) return 0;
++    return pad_buttons(pad2_ ? pad2_ : pad_);
++}
++
+ bool Session::frame(const FrameOptions& fo) {
+     if (opt_.frames >= 0 && frame_ >= opt_.frames) return false;
+     if (window_) poll_input();
+@@ -1721,6 +1741,7 @@
+             }
+         } else {
+             pads[0] = s.poll_input();
++            pads[1] = s.second_pad();
+         }
+         s.each_machine([&](Machine& mm) {
+             mm.input.buttons[0] = pads[0];
+diff -ruN a/src/runtime/machine.cpp b/src/runtime/machine.cpp
+--- a/src/runtime/machine.cpp	2026-11-27 01:17:03.625669449 +0000
++++ b/src/runtime/machine.cpp	2026-11-29 10:32:13.532680095 +0000
+@@ -45,6 +45,7 @@
+     std::memcpy(ally_at, o.ally_at, sizeof(ally_at));
+     std::memcpy(obj_art, o.obj_art, sizeof(obj_art));
+     std::memcpy(obj_art_frame, o.obj_art_frame, sizeof(obj_art_frame));
++    coop = o.coop;
+ }
+ 
+ void Machine::reset() {
+@@ -61,6 +62,7 @@
+     wide_way = 1;
+     std::memset(obj_kind, 0xFF, sizeof(obj_kind));
+     std::memset(obj_kind_id, 0, sizeof(obj_kind_id));
++    coop = CoopState();
+ }
+ 
+ uint8_t Machine::read(uint16_t addr) {
+diff -ruN a/src/runtime/machine.h b/src/runtime/machine.h
+--- a/src/runtime/machine.h	2026-11-27 01:17:03.625681123 +0000
++++ b/src/runtime/machine.h	2026-11-29 10:32:13.533539379 +0000
+@@ -238,6 +238,17 @@
+     SpriteArt obj_art[0x1C] = {};
+     uint64_t obj_art_frame[0x1C] = {};   // frame_count + 1 it was set for (0: none)
+ 
++    // (couch co-op, game/coop.cpp) player 2's saved state; state, so run-ahead and save states keep it.
++    struct CoopState {
++        alignas(8) uint8_t ctx[192] = {};   // game/coop.cpp's Context
++        bool have = false;                  // player 2 exists
++        bool ran = false;                   // it ran this frame (it is on the screen)
++        int dead = 0;                       // frames left sitting out after being hurt to death
++        uint8_t character = 0xFF;           // player 2's character (0xFF: not chosen yet, Tweaks::coop_character)
++        uint8_t inventory[4] = {0, 0, 0, 5};   // its subweapon, multiplier, power and hearts, kept across respawns
++        uint64_t last = 0;                  // the frame it last ran in
++    } coop;
++
+     // Enhancements the game code checks (settings, not state: copy_state_from
+     // leaves them). All off is the original game.
+     struct Tweaks {
+@@ -245,6 +256,8 @@
+         bool fast_doors = false;           // doors open and the camera scrolls faster (game/gameplay.cpp)
+         bool air_control = false;          // Left/Right steer jumps and falls (game/player_motion.cpp)
+         bool stair_jumps = false;          // jumping off stairs and landing on them (game/stair_jumps.cpp)
++        bool coop = false;                 // a second player on pad 2 (game/coop.cpp)
++        uint8_t coop_character = 0;        // its first character: 0 Trevor, 1 Sypha, 2 Grant, 3 Alucard
+         bool fast_swap = false;            // Select swaps characters at once (game/stage_events.cpp)
+         bool modern_difficulty = false;    // unlimited lives: deaths restart at the checkpoint (game/main_script.cpp)
+         int wide_margin = 0;               // widescreen gameplay: the margins' width (game/wide_gameplay.h)
