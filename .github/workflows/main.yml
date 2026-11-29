@@ -1,0 +1,36 @@
+YAML
+name: Build Windows (MinGW)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "**" ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add MinGW to PATH
+        shell: bash
+        run: |
+          echo "/mingw64/bin" >> $GITHUB_PATH
+          g++ --version
+          mingw32-make --version
+
+      - name: Download dependencies
+        shell: bash
+        run: bash tools/get_deps.sh
+
+      - name: Build cv3.exe
+        shell: bash
+        run: mingw32-make -j4
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cv3-windows-build
+          path: build/
+        
