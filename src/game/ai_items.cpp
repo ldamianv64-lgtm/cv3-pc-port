@@ -2,6 +2,7 @@
 //
 // The script interpreter and the opcode list: ai_script.cpp.
 #include "game/ai_internal.h"
+#include "game/coop.h"
 
 namespace game::objects::ai {
 
