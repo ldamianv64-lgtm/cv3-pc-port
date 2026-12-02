@@ -247,17 +247,6 @@ public:
         uint8_t character = 0xFF;           // player 2's character (0xFF: not chosen yet, Tweaks::coop_character)
         uint8_t inventory[4] = {0, 0, 0, 5};   // its subweapon, multiplier, power and hearts, kept across respawns
         uint64_t last = 0;                  // the frame it last ran in
-    } coop;
-
-    // (couch co-op, game/coop.cpp) player 2's saved state; state, so run-ahead and save states keep it.
-    struct CoopState {
-        alignas(8) uint8_t ctx[192] = {};   // game/coop.cpp's Context
-        bool have = false;                  // player 2 exists
-        bool ran = false;                   // it ran this frame (it is on the screen)
-        int dead = 0;                       // frames left sitting out after being hurt to death
-        uint8_t character = 0xFF;           // player 2's character (0xFF: not chosen yet, Tweaks::coop_character)
-        uint8_t inventory[4] = {0, 0, 0, 5};   // its subweapon, multiplier, power and hearts, kept across respawns
-        uint64_t last = 0;                  // the frame it last ran in
         int pdown = 0;                      // frames left while the primary player is down as well (WAITING)
         uint8_t leader = 0;                 // who is the primary player (object slot 0): 0 player 1, 1 player 2
         uint8_t cam_req = 2;                // the camera direction player 2's frame asked for (0 left, 1 right, 2 none)
