@@ -45,7 +45,6 @@ void Machine::copy_state_from(const Machine& o) {
     std::memcpy(ally_at, o.ally_at, sizeof(ally_at));
     std::memcpy(obj_art, o.obj_art, sizeof(obj_art));
     std::memcpy(obj_art_frame, o.obj_art_frame, sizeof(obj_art_frame));
-    coop = o.coop;
 }
 
 void Machine::reset() {
@@ -62,7 +61,6 @@ void Machine::reset() {
     wide_way = 1;
     std::memset(obj_kind, 0xFF, sizeof(obj_kind));
     std::memset(obj_kind_id, 0, sizeof(obj_kind_id));
-    coop = CoopState();
 }
 
 uint8_t Machine::read(uint16_t addr) {

@@ -132,8 +132,6 @@ struct Options {
     bool random_bosses = false;       // --random-bosses
     bool random_start = false;        // --random-start
     bool random_allies = false;       // --random-allies
-    bool coop = false;                // --coop: a second player on pad 2 (game/coop.cpp; milestone 1)
-    int coop_character = 0;           // --p2 NAME: player 2's first character (trevor, sypha, grant, alucard)
     int force_boss = -1;              // --force-boss N: (tests) boss N of the table in every boss room
     int save_slot = -1;               // --save-slot N: (tests) save to slot N (0-2) as stages start
     int load_slot = -1;               // --load-slot N: start the game from slot N
@@ -273,12 +271,6 @@ Options parse_args(int argc, char** argv) {
             o.random_start = true;
         } else if (a == "--random-allies") {
             o.random_allies = true;
-        } else if (a == "--coop") {
-            o.coop = true;
-        } else if (a == "--p2" && i + 1 < argc) {
-            std::string v = argv[++i];
-            o.coop = true;
-            o.coop_character = v == "sypha" ? 1 : v == "grant" ? 2 : v == "alucard" ? 3 : 0;
         } else if (a == "--random-enemies") {
             o.random_enemies = true;
         } else if (a == "--random-anywhere") {
@@ -544,7 +536,6 @@ public:
     bool frame(const FrameOptions& fo = {});
 
     uint8_t poll_input();   // window events + keyboard/gamepad; sets quit_
-    uint8_t second_pad();   // --coop: player 2's gamepad (the only one, else the second)
     // The menu (Esc, and at startup): while it is open the game is paused
     // and menu_frame() shows it instead of a game frame.
     bool menu_open() const { return menu_.is_open(); }
@@ -640,7 +631,6 @@ private:
     SDL_Rect picture_rect(int w, int h) const;
     SDL_AudioDeviceID audio_dev_ = 0;
     SDL_GameController* pad_ = nullptr;
-    SDL_GameController* pad2_ = nullptr;   // --coop: a second gamepad
 
     // Pacing (see show_frame): with vsync on a display at about k x 60 Hz,
     // each game frame stays up for exactly k refreshes; otherwise the clock
@@ -900,8 +890,6 @@ void Session::start_randomizer(bool on) {
     m.tweaks.random_streams = settings_.random_streams || opt_.random_streams;
     m.tweaks.random_start = settings_.random_start || opt_.random_start;
     m.tweaks.random_allies = settings_.random_allies || opt_.random_allies || !opt_.allies.empty();
-    m.tweaks.coop = opt_.coop;
-    m.tweaks.coop_character = uint8_t(opt_.coop_character);
     uint32_t seed = opt_.random_seed ? opt_.random_seed : uint32_t(SDL_GetPerformanceCounter() ^ (SDL_GetTicks() << 16));
     game::randomizer::seed(m, seed);
     for (size_t i = 0; i < opt_.allies.size() && i < 3; i++) {   // --allies: (tests) instead of the seed's shuffle
@@ -1082,7 +1070,6 @@ void Session::menu_frame() {
 void Session::close_window() {
     if (!window_) return;
     if (pad_) SDL_GameControllerClose(pad_);
-    if (pad2_) SDL_GameControllerClose(pad2_);
     if (audio_dev_) SDL_CloseAudioDevice(audio_dev_);
     if (smooth_tex_) SDL_DestroyTexture(smooth_tex_);
     if (prescaled_) SDL_DestroyTexture(prescaled_);
@@ -1130,7 +1117,6 @@ uint8_t Session::poll_input() {
             if (audio_dev_) SDL_PauseAudioDevice(audio_dev_, 1);
         }
         else if (e.type == SDL_CONTROLLERDEVICEADDED && !pad_) pad_ = SDL_GameControllerOpen(e.cdevice.which);
-        else if (e.type == SDL_CONTROLLERDEVICEADDED && opt_.coop && !pad2_) pad2_ = SDL_GameControllerOpen(e.cdevice.which);
         else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) choose_pacing();
         else if (e.type == SDL_KEYDOWN && !e.key.repeat &&
                  (e.key.keysym.sym == SDLK_F11 ||
@@ -1150,18 +1136,12 @@ uint8_t Session::poll_input() {
                         smooth_ && !vsync_ ? " (no effect without vsync)" : "");
         }
     }
-    // (--coop) with one gamepad it is player 2's and player 1 uses the keyboard; with two, the first is player 1's.
-    uint8_t pads = keyboard_buttons() | pad_buttons(opt_.coop && !pad2_ ? nullptr : pad_);
+    uint8_t pads = keyboard_buttons() | pad_buttons(pad_);
     if (hold_input_) {   // the key that closed the menu is not the game's
         if (pads != 0) return 0;
         hold_input_ = false;
     }
     return pads;
-}
-
-uint8_t Session::second_pad() {
-    if (!opt_.coop) return 0;
-    return pad_buttons(pad2_ ? pad2_ : pad_);
 }
 
 bool Session::frame(const FrameOptions& fo) {
@@ -1741,7 +1721,6 @@ void play(Session& s, const Fm2Movie& movie, bool headless) {
             }
         } else {
             pads[0] = s.poll_input();
-            pads[1] = s.second_pad();
         }
         s.each_machine([&](Machine& mm) {
             mm.input.buttons[0] = pads[0];

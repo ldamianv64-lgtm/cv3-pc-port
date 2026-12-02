@@ -1,0 +1,28 @@
+--- src/game/ai_items.cpp	2026-12-02 03:36:42.871994279 +0000
++++ src/game/ai_items.cpp	2026-11-27 01:17:03.623105718 +0000
+@@ -17,25 +16,6 @@
+     far_call(m, 0x80, display_subweapon);
+ }
+ 
+-// (Couch co-op) player 2 touches the item: it takes it, with its own state (its
+-// subweapon, health, whip); the hearts and lives it gains are shared.
+-bool player2_takes(Machine& m, uint8_t x) {
+-    if (!m.tweaks.coop) return false;
+-    bool took = false;
+-    coop::as_player2(m, [&] {
+-        if (!touching_player(m, x)) return;
+-        took = true;
+-        m.cpu.x = x;
+-        game::pick_up(m);
+-        // A weapon upgrade sets ram_00B7_flag, which the player's next frame turns into level
+-        // script 19 (the pose) and the state bit $80. The script is player 1's and would be
+-        // thrown away, leaving the bit on and player 2 frozen: player 2 takes the upgrade
+-        // (its power was set) without the pose.
+-        m.ram[ram_00B7_flag] = 0;
+-    });
+-    return took;
+-}
+-
+ // loc_A054: picked up (two steps on), or landed (8 pixels down, a big
+ // heart 2: still, $A0 frames to wait, on); in the flooded Sunken City gone
+ // below the water line, with a splash unless a big heart.

@@ -2,7 +2,6 @@
 //
 // The script interpreter and the opcode list: ai_script.cpp.
 #include "game/ai_internal.h"
-#include "game/coop.h"
 
 namespace game::objects::ai {
 
@@ -45,12 +44,6 @@ void item_land(Step s) {
         pick_up(m, x);
         return;
     }
-    if (player2_takes(m, x)) {
-        next(m, x);
-        next(m, x);
-        clear_speed(m, x);
-        return;
-    }
     bool heart = field(m, ram_obj_id, x) == 0xAE;
     if (block_at_object(m, x, 0x00, heart ? 0x02 : 0x08) != 0) {
         clear_speed(m, x);
@@ -82,10 +75,6 @@ void op_item_wait(Step s) {
     if (touching_player(m, x)) {
         next(m, x);
         pick_up(m, x);
-        return;
-    }
-    if (player2_takes(m, x)) {
-        next(m, x);
         return;
     }
     if (block_at_object(m, x, 0x00, 0x08) == 0) {

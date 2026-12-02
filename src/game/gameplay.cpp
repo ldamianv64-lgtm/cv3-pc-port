@@ -16,7 +16,6 @@
 #include <stdexcept>
 
 #include "game/bank80.h"
-#include "game/coop.h"
 #include "game/fixed_bank.h"
 #include "game/kernel.h"
 #include "game/level_engine.h"

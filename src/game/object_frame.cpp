@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <cstring>
 
-#include "game/coop.h"
 #include "game/kernel.h"
 #include "game/main_script.h"
 #include "game/objects.h"
@@ -221,13 +220,6 @@ void run_object(Machine& m) {
     m.cpu.x = x;
     uint8_t id = m.ram[ram_obj_id + x];
     if (id == 0) return;   // destroyed
-    if (m.tweaks.coop) {   // (couch co-op) the same against player 2
-        coop::contact(m, x);
-        x = m.ram[ram_006C_object_index];
-        m.cpu.x = x;
-        id = m.ram[ram_obj_id + x];
-        if (id == 0) return;
-    }
     bool skip = false;   // to loc_FE73
     if (id < 0x40) {
         prg_bankswitch(m, 0x92);

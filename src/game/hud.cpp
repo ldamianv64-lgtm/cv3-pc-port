@@ -7,7 +7,6 @@
 // - points (BCD), extra lives, hearts, and the HUD's numbers and bars;
 // - the debug menu (main script 07) and the cursors of the menus;
 // - starting a game (special names), restarting a room after death.
-#include "game/coop.h"
 #include "game/bank80.h"
 #include "game/fixed_bank.h"
 #include "game/kernel.h"

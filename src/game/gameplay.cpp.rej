@@ -1,0 +1,74 @@
+--- src/game/gameplay.cpp	2026-12-02 03:36:42.873533906 +0000
++++ src/game/gameplay.cpp	2026-11-27 01:17:03.623654991 +0000
+@@ -103,50 +102,20 @@
+ }
+ 
+ // ofs_001_F516_03: a frame of play in a horizontal block.
+-void play_frame_body(Machine& m) {
+-    if (m.tweaks.coop) {
+-        coop::primary_select(m);   // (couch co-op) Select: the next character, instead of the partner swap
+-    } else if (try_to_swap_players(m)) {
+-        return;
+-    }
+-    if (m.tweaks.coop && coop::primary_waits(m)) {   // (couch co-op) both players are down: the HUD only
+-        prg_bankswitch(m, 0x80);
+-        hud_frame(m);
+-    } else {
+-        hud_and_player(m);
+-    }
+-    if (m.tweaks.coop) coop::player2_frame(m);   // (couch co-op: player 2 on pad 2, deaths, waiting)
++void play_frame(Machine& m) {
++    if (try_to_swap_players(m)) return;
++    hud_and_player(m);
+     if (player_dying(m)) return;
+-    if (m.tweaks.coop) coop::camera(m);          // either player moves the camera
+-    else if (m.ram[ram_0078_flag] == 0) horizontal_scrolling(m);
+-    if (m.tweaks.coop) coop::scroll(m);
++    if (m.ram[ram_0078_flag] == 0) horizontal_scrolling(m);
+     run_objects(m);
+ }
+ 
+-void play_frame(Machine& m) {
+-    if (m.tweaks.coop) coop::route_inputs(m);   // (the primary player may be player 2)
+-    play_frame_body(m);
+-    if (m.tweaks.coop) coop::route_inputs(m);
+-}
+-
+ // ofs_001_F5BE_05: a frame of play in a vertical block.
+-void play_frame_vertical_body(Machine& m) {
+-    if (m.tweaks.coop) {
+-        coop::primary_select(m);   // (couch co-op) Select: the next character
+-    } else if (try_to_swap_players(m)) {
+-        return;
+-    }
+-    if (m.tweaks.coop && coop::primary_waits(m)) {   // both players are down: the HUD only
+-        prg_bankswitch(m, 0x80);
+-        hud_frame(m);
+-    } else {
+-        hud_and_player(m);
+-    }
+-    if (m.tweaks.coop) coop::player2_frame(m);   // (couch co-op: player 2 on pad 2)
++void play_frame_vertical(Machine& m) {
++    if (try_to_swap_players(m)) return;
++    hud_and_player(m);
+     if (player_dying(m)) return;
+-    if (m.tweaks.coop) coop::camera_vertical(m);   // either player moves the camera
+-    else vertical_scrolling(m);
+-    if (m.tweaks.coop) coop::scroll(m);          // the other player moves with the camera
++    vertical_scrolling(m);
+     prg_bankswitch(m, 0x9C);
+     ride_auto_scroll(m);
+     prg_bankswitch(m, 0x84);
+@@ -159,12 +128,6 @@
+     objects::run_level_objects(m);   // sub_0x00801C (bank $84 is mapped)
+ }
+ 
+-void play_frame_vertical(Machine& m) {
+-    if (m.tweaks.coop) coop::route_inputs(m);   // (the primary player may be player 2)
+-    play_frame_vertical_body(m);
+-    if (m.tweaks.coop) coop::route_inputs(m);
+-}
+-
+ // bra_F7E4 (the second half of ofs_001_F7BC_16).
+ void play_frame_without_player(Machine& m) {
+     if (player_dying(m)) return;

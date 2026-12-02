@@ -1,0 +1,79 @@
+--- src/game/coop.h	2026-12-02 03:36:42.877247298 +0000
++++ src/game/coop.h	1970-01-01 00:00:00.000000000 +0000
+@@ -1,76 +0,0 @@
+-#pragma once
+-// Couch co-op, milestone 1 (see COOP_DESIGN.md): a second player that runs
+-// the player's own code. Player 2 lives in a saved copy of everything the
+-// player code owns (object slot 0, the weapon slots $13-$16, and the
+-// player's zero-page state). Each frame, after player 1's, that copy is
+-// swapped in, run through player_frame with pad 2's buttons, and swapped out.
+-// Everything shared (camera, level timer, lives, hearts, scripts) is put
+-// back afterwards, so only player 1 moves the camera and drives the game.
+-//
+-// Off unless Machine::tweaks.coop is set. Milestone 1 plays in horizontal
+-// rooms only. Not yet done: a second controller in the window, the HUD,
+-// vertical rooms, doors, different characters, drawing thrown subweapons.
+-// Player 2 that is hurt to death sits out 90 frames and comes back beside
+-// player 1 (the original's death would play the death music and end the level).
+-#include <functional>
+-
+-#include "runtime/machine.h"
+-
+-namespace game::coop {
+-
+-// One frame of player 2, after player 1's player_frame (bank $9C mapped).
+-void player2_frame(Machine& m);
+-
+-// Either player can move the camera, and each waits for the other: replaces
+-// horizontal_scrolling in play_frame (the camera follows whoever asks to scroll;
+-// it does not scroll if the other player would be pushed off the screen).
+-void camera(Machine& m);
+-
+-void camera_vertical(Machine& m);   // the same in a vertical room
+-
+-// While player 2 is the primary player (it triggered a door, or player 1 fell),
+-// the primary player's frame reads pad 2: call before and after the frame.
+-void route_inputs(Machine& m);
+-
+-// Select on the primary player's pad: its next character (Trevor, Sypha, Grant, Alucard), replacing
+-// the original partner swap while coop is on. Returns true if it changed.
+-bool primary_select(Machine& m);
+-
+-// True while the primary player is down and waiting (both players are down).
+-bool primary_waits(const Machine& m);
+-
+-// Who is the primary player (the one the HUD's first rows show): 0 player 1, 1 player 2.
+-uint8_t leader(const Machine& m);
+-
+-// Seconds left of the WAITING count, 0 when nobody is down.
+-int waiting_seconds(const Machine& m);
+-
+-// After the camera has moved this frame: player 2 keeps its place in the world.
+-void scroll(Machine& m);
+-
+-// Object x against player 2 and its weapons (called after player 1's contact).
+-void contact(Machine& m, uint8_t x);
+-
+-// Run fn as player 2 (its state swapped in, as for contact): used for items it
+-// touches. What it gains in hearts and lives stays, since those are shared.
+-// Returns false, without running fn, when player 2 is not on the screen.
+-bool as_player2(Machine& m, const std::function<void()>& fn);
+-
+-// The HUD's second bar (the boss bar's place and look, ram_hp_boss's row) shows
+-// player 2's health while it is in play and no boss has been hurt yet.
+-bool shows_player2_bar(const Machine& m);
+-uint8_t player2_hp(const Machine& m);
+-
+-// Player 2's own hearts (the HUD prints them under its bar).
+-uint8_t player2_hearts(const Machine& m);
+-
+-// The frame's sprite drawing (replaces sprites::draw when coop is on):
+-// player 2's body and whip are shown through spare object slots
+-// ($17, $1A, $1B, when free) for this one draw, then put back.
+-void draw(Machine& m);
+-
+-// Forget player 2: it appears again beside player 1 on its next frame
+-// (a new level, a death, a new game).
+-void reset(Machine& m);
+-
+-}  // namespace game::coop

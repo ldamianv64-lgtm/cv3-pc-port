@@ -1,0 +1,12 @@
+--- src/runtime/machine.h	2026-11-27 01:17:03.625681123 +0000
++++ src/runtime/machine.h	2026-12-02 03:36:42.880070426 +0000
+@@ -262,6 +279,9 @@
+         bool fast_doors = false;           // doors open and the camera scrolls faster (game/gameplay.cpp)
+         bool air_control = false;          // Left/Right steer jumps and falls (game/player_motion.cpp)
+         bool stair_jumps = false;          // jumping off stairs and landing on them (game/stair_jumps.cpp)
++        bool coop = false;                 // a second player on pad 2 (game/coop.cpp)
++        uint8_t coop_character = 0;        // its first character: 0 Trevor, 1 Sypha, 2 Grant, 3 Alucard
++        uint8_t coop_power = 2;            // both players start with, and keep at least, this weapon power (0-2; 0: off)
+         bool fast_swap = false;            // Select swaps characters at once (game/stage_events.cpp)
+         bool modern_difficulty = false;    // unlimited lives: deaths restart at the checkpoint (game/main_script.cpp)
+         int wide_margin = 0;               // widescreen gameplay: the margins' width (game/wide_gameplay.h)

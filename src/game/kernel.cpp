@@ -5,7 +5,6 @@
 // recompiled code, and leave the registers those callers may rely on.
 #include "game/kernel.h"
 
-#include "game/coop.h"
 #include "game/hw.h"
 #include "game/main_script.h"
 #include "game/rewrite.h"
@@ -406,8 +405,7 @@ static void nmi(Machine& m) {
     sub_E27A_read_joysticks(m);
     main_script_handler(m);
     prg_bankswitch(m, kBankSprites);
-    if (m.tweaks.coop) coop::draw(m);   // (player 2 on pad 2)
-    else sprites::draw(m);
+    sprites::draw(m);
     write_byte_to_buffer(m, 0);   // end of this frame's PPU updates
     m.ram[ram_001B_nmi_flag] = 0;
     spend(m, 60);
