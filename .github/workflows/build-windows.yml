@@ -28,7 +28,7 @@ jobs:
             unzip
 
       - name: Aplicar el parche (coop + paletas + antorchas + mods + controles)
-        run: patch -p1 < todo-en-uno.patch
+        run: patch -p1 -E < todo-en-uno.patch
 
       - name: Descargar dependencias (SDL2 y dr_mp3)
         run: bash tools/get_deps.sh
