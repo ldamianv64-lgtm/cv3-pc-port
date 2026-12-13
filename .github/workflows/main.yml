@@ -1,0 +1,45 @@
+name: Build Windows (MinGW)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add MinGW to PATH
+        shell: bash
+        run: |
+          echo "/mingw64/bin" >> $GITHUB_PATH
+          g++ --version
+          mingw32-make --version
+
+      - name: Download dependencies
+        shell: bash
+        run: bash tools/get_deps.sh
+
+      - name: Build cv3.exe
+        shell: bash
+        run: mingw32-make -j4
+
+      - name: Copy MinGW runtime DLLs
+        shell: bash
+        run: |
+          DLL_PATH=$(find /c -name "libwinpthread-1.dll" 2>/dev/null | head -n 1)
+          echo "Found DLL: $DLL_PATH"
+          if [ -n "$DLL_PATH" ]; then
+            DLL_DIR=$(dirname "$DLL_PATH")
+            cp "$DLL_DIR"/libwinpthread-1.dll "$DLL_DIR"/libgcc_s_seh-1.dll "$DLL_DIR"/libstdc++-6.dll build/ 2>/dev/null || true
+          fi
+          ls -la build/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cv3-windows-build
+          path: build/
